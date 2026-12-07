@@ -5,10 +5,27 @@ using System.Linq;
 
 namespace IshinDenshin
 {
+    public static class Modes
+    {
+        public const string Random = "random";   // ランダム：ジャンルの山札から。ホストも誰もお題を知らない
+        public const string Host = "host";       // ホストが毎回お題を選ぶ・書く
+        public const string Bring = "bring";     // みんなで持ち寄り：全員のお題を混ぜてランダムに出題
+
+        public static string Label(string m) =>
+            m == Host ? "ホストが出す" : m == Bring ? "みんなで持ち寄り" : "ランダム";
+    }
+
     public class GameHost
     {
         public const int MaxPlayers = 8;
         public const long GraceMs = 2500;   // 時間切れ後、自動送信を待つ猶予
+        public const int MaxTopicLen = 40;
+
+        // ダイヤルで選べる範囲
+        public const int RoundsMin = 1, RoundsMax = 30;
+        public const int TimeMin = 10, TimeMax = 180;
+        public const int BringMin = 1, BringMax = 10;
+        public const int MixMin = 0, MixMax = 20;
 
         class HostPlayer
         {
@@ -17,13 +34,27 @@ namespace IshinDenshin
             public bool connected = true, isHost;
         }
 
+        class DeckItem
+        {
+            public string topic, byId = "", byName = "", genre = "";
+        }
+
+        // ===== ルール（待機室でホストが決める）=====
+        public string Mode { get; private set; } = Modes.Random;
+        public List<string> Genres { get; private set; } = new List<string>();   // 空 = すべてのジャンル
+        public int RoundsSetting { get; private set; } = 5;    // 持ち寄りモードで 0 のときは「山札ぜんぶ」
+        public int TimeLimit { get; private set; } = 60;
+        public int BringCount { get; private set; } = 3;      // 1人が持ち寄るお題の数
+        public int MixCount { get; private set; } = 0;        // 持ち寄りに混ぜるジャンルのお題の数
+        public bool HostPlays { get; private set; } = true;
+
+        // ===== 進行状態 =====
         public string Phase { get; private set; } = "lobby";
         public int Round { get; private set; }
-        public int TotalRounds = 5;
-        public int TimeLimit = 60;
-        public bool HostPlays = true;
-        public string Category = "all";
-        public string Topic { get; set; } = "";
+        public int TotalRounds { get; private set; } = 5;     // このゲームで実際に遊ぶラウンド数
+        public string Topic { get; private set; } = "";
+        public string TopicBy { get; private set; } = "";     // 持ち寄りの出題者の名前
+        public string TopicGenre { get; private set; } = "";  // ジャンルから出たときのジャンル名
         public string Example { get; private set; } = "";
         public readonly string HostId;
         public readonly Dictionary<string, bool> DraftJudge = new Dictionary<string, bool>();
@@ -37,18 +68,21 @@ namespace IshinDenshin
         bool allBonus;
         readonly List<HistRound> history = new List<HistRound>();
         List<HostPlayer> players = new List<HostPlayer>();
+        readonly Dictionary<string, List<string>> brought = new Dictionary<string, List<string>>();
+        List<DeckItem> deck = new List<DeckItem>();
         readonly Func<long> now;
-        readonly Random rng = new Random();
+        readonly Random rng;
 
         /// <summary>状態が変わったら true。呼び出し側が全員に配信したあと false に戻す。</summary>
         public bool Dirty = true;
         /// <summary>画面に短く表示したいメッセージ。</summary>
         public event Action<string> Toast;
 
-        public GameHost(string hostId, string hostName, Func<long> nowMs)
+        public GameHost(string hostId, string hostName, Func<long> nowMs, int seed = 0)
         {
             HostId = hostId;
             now = nowMs;
+            rng = seed == 0 ? new Random() : new Random(seed);
             players.Add(new HostPlayer { id = hostId, name = hostName, isHost = true });
         }
 
@@ -57,14 +91,21 @@ namespace IshinDenshin
         public bool HasPlayer(string id) => P(id) != null;
         public bool IsConnected(string id) { var p = P(id); return p != null && p.connected; }
         public string NameOf(string id) { var p = P(id); return p != null ? p.name : "?"; }
+        public int BroughtTotal => brought.Values.Sum(l => l.Count);
+        public bool HasBrought(string id) => brought.ContainsKey(id);
         void Changed() => Dirty = true;
         void Say(string m) => Toast?.Invoke(m);
 
+        static string Clean(string s, int max)
+        {
+            s = (s ?? "").Replace("\n", " ").Replace("\r", " ").Trim();
+            return s.Length > max ? s.Substring(0, max) : s;
+        }
+
         string UniqueName(string name, string id)
         {
-            name = (name ?? "").Trim();
+            name = Clean(name, 10);
             if (name.Length == 0) name = "ななし";
-            if (name.Length > 10) name = name.Substring(0, 10);
             string n = name; int i = 2;
             while (players.Any(p => p.id != id && p.name == n)) n = name + i++;
             return n;
@@ -107,16 +148,42 @@ namespace IshinDenshin
                 Say(p.name + (leaving ? " さんが退出しました" : " さんの接続が切れました"));
             }
             if (Phase == "answer") CheckAllAnswered();
+            if (Phase == "collect") CheckAllBrought();
             Changed();
         }
 
-        // ===== 設定 =====
-        public void SetRules(int rounds, int time, string category, bool hostPlays)
+        // ===== ルール設定 =====
+        public void SetMode(string mode)
         {
             if (Phase != "lobby") return;
-            TotalRounds = rounds; TimeLimit = time; Category = category; HostPlays = hostPlays;
+            if (mode != Modes.Random && mode != Modes.Host && mode != Modes.Bring) return;
+            Mode = mode;
+            if (mode != Modes.Bring && RoundsSetting == 0) RoundsSetting = 5;
             Changed();
         }
+        public void SetGenres(IEnumerable<string> genres)
+        {
+            if (Phase != "lobby" && Phase != "topic") return;
+            Genres = (genres ?? Enumerable.Empty<string>()).Where(g => Topics.ByCategory.ContainsKey(g)).Distinct().ToList();
+            Changed();
+        }
+        public void ToggleGenre(string g)
+        {
+            var l = new List<string>(Genres);
+            if (!l.Remove(g)) l.Add(g);
+            SetGenres(l);
+        }
+        public void SetRounds(int v)
+        {
+            if (Phase != "lobby") return;
+            int min = Mode == Modes.Bring ? 0 : RoundsMin;
+            RoundsSetting = Math.Max(min, Math.Min(RoundsMax, v));
+            Changed();
+        }
+        public void SetTimeLimit(int v) { if (Phase != "lobby") return; TimeLimit = Math.Max(TimeMin, Math.Min(TimeMax, v)); Changed(); }
+        public void SetBringCount(int v) { if (Phase != "lobby") return; BringCount = Math.Max(BringMin, Math.Min(BringMax, v)); Changed(); }
+        public void SetMixCount(int v) { if (Phase != "lobby") return; MixCount = Math.Max(MixMin, Math.Min(MixMax, v)); Changed(); }
+        public void SetHostPlays(bool v) { if (Phase != "lobby") return; HostPlays = v; Changed(); }
 
         // ===== 進行 =====
         public bool StartGame()
@@ -125,19 +192,159 @@ namespace IshinDenshin
             players = players.Where(p => p.connected).ToList();
             foreach (var p in players) p.score = 0;
             history.Clear();
-            Round = 1;
-            GoTopic();
+            brought.Clear();
+            deck.Clear();
+            Round = 0;
+            ResetRound();
+            Participants = new List<string>();
+            if (Mode == Modes.Bring)
+            {
+                Phase = "collect";
+                TotalRounds = RoundsSetting;
+                Changed();
+                return true;
+            }
+            TotalRounds = Math.Max(1, RoundsSetting);
+            if (Mode == Modes.Random)
+            {
+                deck = GenreItems(TotalRounds, new HashSet<string>());
+                Round = 1;
+                BeginDeckRound();
+            }
+            else
+            {
+                Round = 1;
+                GoTopic();
+            }
             return true;
         }
 
+        // --- 持ち寄り ---
+        /// <summary>持ち寄ったお題を受け取る（出し直しもできる）。</summary>
+        public void SubmitTopics(string pid, IEnumerable<string> list)
+        {
+            if (Phase != "collect" || !HasPlayer(pid)) return;
+            var clean = (list ?? Enumerable.Empty<string>())
+                .Select(t => Clean(t, MaxTopicLen)).Where(t => t.Length > 0).Distinct().Take(BringCount).ToList();
+            if (clean.Count == 0) return;
+            brought[pid] = clean;
+            Changed();
+            CheckAllBrought();
+        }
+
+        void CheckAllBrought()
+        {
+            if (Phase != "collect") return;
+            if (players.Where(p => p.connected).All(p => brought.ContainsKey(p.id)))
+            {
+                Say("全員のお題がそろいました！");
+                CloseCollect();
+            }
+        }
+
+        /// <summary>持ち寄りを締め切って、山札を作ってゲームを始める。</summary>
+        public void CloseCollect()
+        {
+            if (Phase != "collect") return;
+            var items = new List<DeckItem>();
+            var used = new HashSet<string>();
+            foreach (var kv in brought)
+                foreach (var t in kv.Value)
+                    if (used.Add(t)) items.Add(new DeckItem { topic = t, byId = kv.Key, byName = NameOf(kv.Key) });
+            items.AddRange(GenreItems(MixCount, used));
+            Shuffle(items);
+            int rounds = RoundsSetting == 0 ? items.Count : RoundsSetting;
+            if (rounds <= 0) rounds = 3;
+            if (items.Count > rounds)
+            {
+                // 足りすぎる分は、ジャンルのお題から先に外す（持ち寄りのお題をなるべく使う）
+                while (items.Count > rounds)
+                {
+                    int i = items.FindLastIndex(x => x.byId == "");
+                    items.RemoveAt(i >= 0 ? i : items.Count - 1);
+                }
+            }
+            if (items.Count < rounds)
+            {
+                foreach (var x in items) used.Add(x.topic);
+                items.AddRange(GenreItems(rounds - items.Count, used));
+                Shuffle(items);
+            }
+            deck = items;
+            TotalRounds = deck.Count;
+            Round = 1;
+            BeginDeckRound();
+        }
+
+        List<DeckItem> GenreItems(int count, HashSet<string> used)
+        {
+            var pool = new List<DeckItem>();
+            var cats = Genres.Count > 0 ? Genres : Topics.Categories;
+            foreach (var c in cats)
+                if (Topics.ByCategory.TryGetValue(c, out var arr))
+                    foreach (var t in arr) if (!used.Contains(t)) pool.Add(new DeckItem { topic = t, genre = c });
+            Shuffle(pool);
+            var res = pool.Take(count).ToList();
+            // ジャンルのお題が足りないときは重複を許す
+            while (res.Count < count)
+            {
+                var all = cats.SelectMany(c => Topics.ByCategory.TryGetValue(c, out var a) ? a.Select(t => new DeckItem { topic = t, genre = c }) : Enumerable.Empty<DeckItem>()).ToList();
+                if (all.Count == 0) all.Add(new DeckItem { topic = "好きな飲み物は？", genre = "食べ物" });
+                res.Add(all[rng.Next(all.Count)]);
+            }
+            foreach (var r in res) used.Add(r.topic);
+            return res;
+        }
+
+        void Shuffle<T>(List<T> l)
+        {
+            for (int i = l.Count - 1; i > 0; i--) { int j = rng.Next(i + 1); var t = l[i]; l[i] = l[j]; l[j] = t; }
+        }
+
+        void BeginDeckRound()
+        {
+            var item = deck[Math.Min(Round - 1, deck.Count - 1)];
+            Topic = item.topic;
+            TopicBy = item.byName;
+            TopicGenre = item.genre;
+            Example = "";
+            StartAnswering();
+        }
+
+        // --- ホストが出す ---
         void GoTopic()
         {
             Phase = "topic";
-            Topic = RandomTopic(Category, null);
+            Topic = RandomTopic(null);
+            TopicBy = ""; TopicGenre = "";
             Example = "";
             ResetRound();
             Participants = new List<string>();
             Changed();
+        }
+
+        public void ShuffleTopic() { if (Phase == "topic") { Topic = RandomTopic(Topic); Changed(); } }
+
+        public bool StartRound(string topic, string example)
+        {
+            if (Phase != "topic") return false;
+            var t = Clean(topic, MaxTopicLen);
+            if (t.Length > 0) Topic = t;
+            TopicBy = ""; TopicGenre = "";
+            Example = Clean(example, 30);
+            return StartAnswering();
+        }
+
+        bool StartAnswering()
+        {
+            var parts = players.Where(p => p.connected && (!p.isHost || HostPlays)).Select(p => p.id).ToList();
+            if (parts.Count == 0) { Say("回答する人がいません"); return false; }
+            ResetRound();
+            Participants = parts;
+            endsAt = now() + TimeLimit * 1000L;
+            Phase = "answer";
+            Changed();
+            return true;
         }
 
         void ResetRound()
@@ -148,24 +355,6 @@ namespace IshinDenshin
             roundPoints = new Dictionary<string, int>();
             allBonus = false;
             revealAt = -1;
-        }
-
-        public void ShuffleTopic() { if (Phase == "topic") { Topic = RandomTopic(Category, Topic); Changed(); } }
-        public void SetTopicCategory(string cat) { if (Phase == "topic") { Category = cat; Topic = RandomTopic(cat, null); Changed(); } }
-
-        public bool StartRound(string topic, string example)
-        {
-            if (Phase != "topic") return false;
-            var parts = players.Where(p => p.connected && (!p.isHost || HostPlays)).Select(p => p.id).ToList();
-            if (parts.Count == 0) { Say("回答する人がいません"); return false; }
-            Topic = string.IsNullOrWhiteSpace(topic) ? Topic : topic.Trim();
-            Example = (example ?? "").Trim();
-            ResetRound();
-            Participants = parts;
-            endsAt = now() + TimeLimit * 1000L;
-            Phase = "answer";
-            Changed();
-            return true;
         }
 
         public void ReceiveAnswer(string pid, Answer a)
@@ -200,7 +389,7 @@ namespace IshinDenshin
             foreach (var id in Participants) if (!Answers.ContainsKey(id)) Answers[id] = Answer.None;
             Phase = "reveal";
             DraftJudge.Clear();
-            foreach (var id in Participants) if (Answers[id].IsNone) DraftJudge[id] = false;   // 無回答は不正解にしておく
+            foreach (var id in Participants) if (Answers[id].IsNone) DraftJudge[id] = false;   // 無回答は失敗にしておく
             Changed();
         }
 
@@ -217,7 +406,7 @@ namespace IshinDenshin
         public bool Confirm()
         {
             if (Phase != "reveal") return false;
-            if (!AllJudged) { Say("全員の判定を付けてください"); return false; }
+            if (!AllJudged) { Say("全員に「成功」か「失敗」を付けてください"); return false; }
             bool all = Participants.Count >= 2 && Participants.All(id => DraftJudge[id]);
             judgments = new Dictionary<string, bool>();
             roundPoints = new Dictionary<string, int>();
@@ -231,7 +420,7 @@ namespace IshinDenshin
                 if (p != null) p.score += pts;
             }
             allBonus = all;
-            var h = new HistRound { round = Round, topic = Topic, example = Example, allBonus = all };
+            var h = new HistRound { round = Round, topic = Topic, example = Example, allBonus = all, topicBy = TopicBy, topicGenre = TopicGenre };
             foreach (var id in Participants)
                 h.entries.Add(new HistEntry { id = id, name = NameOf(id), answer = Answers[id], correct = judgments[id] });
             history.Add(h);
@@ -245,19 +434,14 @@ namespace IshinDenshin
             if (Phase != "result") return;
             if (Round >= TotalRounds) { Phase = "final"; Changed(); return; }
             Round++;
-            GoTopic();
+            if (Mode == Modes.Host) GoTopic();
+            else BeginDeckRound();
         }
 
         public bool Rematch()
         {
             if (Phase != "final") return false;
-            players = players.Where(p => p.connected).ToList();
-            if (players.Count < 2) { Say("2人以上そろうと開始できます"); return false; }
-            foreach (var p in players) p.score = 0;
-            history.Clear();
-            Round = 1;
-            GoTopic();
-            return true;
+            return StartGame();
         }
 
         public void ToLobby()
@@ -265,6 +449,8 @@ namespace IshinDenshin
             players = players.Where(p => p.connected).ToList();
             foreach (var p in players) p.score = 0;
             history.Clear();
+            brought.Clear();
+            deck.Clear();
             Round = 0;
             Phase = "lobby";
             Participants = new List<string>();
@@ -272,11 +458,11 @@ namespace IshinDenshin
             Changed();
         }
 
-        public string RandomTopic(string cat, string avoid)
+        public string RandomTopic(string avoid)
         {
+            var cats = Genres.Count > 0 ? Genres : Topics.Categories;
             var list = new List<string>();
-            if (cat != "all" && Topics.ByCategory.TryGetValue(cat, out var arr)) list.AddRange(arr);
-            else foreach (var a in Topics.ByCategory.Values) list.AddRange(a);
+            foreach (var c in cats) if (Topics.ByCategory.TryGetValue(c, out var arr)) list.AddRange(arr);
             if (list.Count == 0) list.Add("好きな飲み物は？");
             var used = new HashSet<string>(history.Select(h => h.topic));
             var pool = list.Where(t => !used.Contains(t) && t != avoid).ToList();
@@ -288,19 +474,28 @@ namespace IshinDenshin
         // ===== 公開状態 =====
         public GameView PublicState()
         {
+            bool open = Phase == "reveal" || Phase == "result";
             var v = new GameView
             {
-                phase = Phase, round = Round, totalRounds = TotalRounds, timeLimit = TimeLimit, hostPlays = HostPlays,
-                category = Category, topic = Topic, hostId = HostId,
+                phase = Phase, round = Round, totalRounds = Phase == "lobby" ? RoundsSetting : TotalRounds, timeLimit = TimeLimit,
+                hostPlays = HostPlays, mode = Mode, genres = new List<string>(Genres), roundsSetting = RoundsSetting,
+                bringCount = BringCount, mixCount = MixCount, broughtTotal = BroughtTotal,
+                topic = Phase == "collect" || Phase == "lobby" ? "" : Topic, hostId = HostId,
                 remaining = Phase == "answer" ? Math.Max(0, endsAt - now()) : 0,
                 participants = new List<string>(Participants),
             };
             foreach (var p in players)
-                v.players.Add(new PlayerInfo { id = p.id, name = p.name, score = p.score, connected = p.connected, isHost = p.isHost, submitted = Answers.ContainsKey(p.id) });
-            if (Phase == "reveal" || Phase == "result")
+                v.players.Add(new PlayerInfo
+                {
+                    id = p.id, name = p.name, score = p.score, connected = p.connected, isHost = p.isHost,
+                    submitted = Phase == "collect" ? brought.ContainsKey(p.id) : Answers.ContainsKey(p.id),
+                });
+            if (open)
             {
                 v.answers = new Dictionary<string, Answer>(Answers);   // 回答は公開フェーズまで配らない
                 v.example = Example;
+                v.topicBy = TopicBy;           // 誰のお題かも公開まで秘密
+                v.topicGenre = TopicGenre;
             }
             if (Phase == "result")
             {

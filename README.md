@@ -5,7 +5,7 @@
 - **Unity 版（unityroom 用）** → [`UnityProject/`](UnityProject/README.md) にあります。ビルドと投稿の手順もそちらに書いています。
 - **ブラウザ版（GitHub Pages 用）** → このフォルダ直下の `index.html` など。GitHub Pages だけで動きます（サーバー不要）。
 
-2 つは同じ通信形式なので、Unity 版とブラウザ版の人が同じ部屋で遊べます。
+Unity 版にはお題モード（ランダム／ホストが出す／みんなで持ち寄り）・お題ノート・ダイヤル設定があります。Unity 版とブラウザ版は別々の部屋で遊びます。
 
 ## あそびかた
 

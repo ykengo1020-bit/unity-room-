@@ -12,15 +12,14 @@ namespace IshinDenshin
     public class IshinGame : MonoBehaviour
     {
         // ブラウザ版（GitHub Pages）と同じ値にしておくと、お互いの部屋に参加できる
-        public const string Prefix = "ishindenshin-ykg-v1-";
+        public const string Prefix = "ishindenshin-ykg-u2-";   // Unity 版（お題モード対応）専用
         const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         const int CodeLen = 5;
         const float ColW = 720f;
         const float JoinTimeout = 15f;
         const float PadSize = 580f;
         static readonly string[] PenColors = { "#2b2b2b", "#e5484d", "#3b82f6", "#22a06b", "#f59e0b", "#8b5cf6" };
-        static readonly int[] RoundOptions = { 3, 5, 7, 10 };
-        static readonly int[] TimeOptions = { 30, 45, 60, 90, 120 };
+        static readonly string[] ModeIds = { Modes.Random, Modes.Host, Modes.Bring };
         static readonly string[] BotWords = { "りんご", "いちご", "ねこ", "お茶", "サッカー", "カレー", "青空", "夏祭り", "ピアノ", "バナナ" };
 
         static IshinGame instance;
@@ -64,7 +63,7 @@ namespace IshinDenshin
         class Scr { public GameObject go; public RectTransform content; public ScrollRect scroll; }
         readonly List<Scr> screens = new List<Scr>();
         Scr current;
-        Scr sHome, sLobby, sTopic, sAnswer, sReveal, sResult, sFinal;
+        Scr sHome, sLobby, sCollect, sTopic, sAnswer, sReveal, sResult, sFinal, sNote;
 
         class Field
         {
@@ -86,19 +85,35 @@ namespace IshinDenshin
                 if (notify) OnChanged?.Invoke(Value);
             }
         }
-        Field pendingField;
+        Action<string> pendingInput;   // 文字入力ダイアログの結果を受け取る先
 
         // ホーム
         Field fName, fCode;
         Text homeStatus;
         // 待機室
         Text lobbyCode, lobbyCount, lobbyRules;
-        RectTransform lobbyPlayers, lobbySettings, lobbyWait;
-        UIKit.Btn optRounds, optTime, optCat, optHostPlays, btnStart;
+        RectTransform lobbyPlayers, lobbySettings, lobbyWait, bringArea;
+        UIKit.Btn btnStart, btnHostPlays, btnAllGenres;
+        readonly List<UIKit.Btn> modeBtns = new List<UIKit.Btn>();
+        readonly Dictionary<string, UIKit.Btn> genreBtns = new Dictionary<string, UIKit.Btn>();
+        Text modeDesc, genreTitle;
+        Dial dialRounds, dialTime, dialBring, dialMix;
+        // 持ち寄り
+        Text collectInfo, collectProgress;
+        RectTransform collectInput, collectSlots, collectSent, collectStatus, collectHost;
+        readonly List<Field> collectFields = new List<Field>();
+        string collectKey;
+        bool collectEditing;
+        // お題ノート
+        RectTransform noteList;
+        Text noteCount;
+        Field fNoteNew;
+        // 選択リスト（ノートから選ぶ）
+        RectTransform pickerRoot, pickerList;
+        Text pickerTitle;
         // お題
         Text topicRound, topicText;
         RectTransform topicHost, topicWait, topicScores;
-        UIKit.Btn topicCatBtn;
         Field fTopic, fExample;
         // 回答
         Text ansRound, ansTimer, ansTopic, ansSpectateText;
@@ -207,15 +222,15 @@ namespace IshinDenshin
                 Fail(isHost ? "部屋を作れませんでした。通信環境を確認してください。" : "部屋に接続できませんでした。コードを確認してもう一度試してください。");
 
             // 文字入力ダイアログ
-            if (pendingField != null)
+            if (pendingInput != null)
             {
                 var r = NetBridge.PollInput();
                 if (r != null)
                 {
                     var d = Json.Obj(Json.Parse(r));
-                    var f = pendingField;
-                    pendingField = null;
-                    if (Json.Bool(d, "ok")) f.Set(Json.Str(d, "value").Trim(), true);
+                    var cb = pendingInput;
+                    pendingInput = null;
+                    if (Json.Bool(d, "ok")) cb(Json.Str(d, "value").Trim());
                 }
             }
 
@@ -337,6 +352,11 @@ namespace IshinDenshin
             }
             if (!pidToCid.TryGetValue(pid, out var id)) return;
             if (t == "answer") host.ReceiveAnswer(id, Answer.FromObject(Json.Get(d, "answer")));
+            else if (t == "topics")
+            {
+                var arr = Json.Arr(Json.Get(d, "list"));
+                if (arr != null) host.SubmitTopics(id, arr.OfType<string>().Take(GameHost.BringMax));
+            }
             else if (t == "leave") { HostOnClose(pid, true); NetBridge.CloseConn(pid); }
         }
 
@@ -364,6 +384,20 @@ namespace IshinDenshin
 
         void TickBots()
         {
+            if (host.Phase == "collect")
+            {
+                foreach (var id in new[] { "bot-a", "bot-b" })
+                {
+                    if (!host.HasPlayer(id) || host.HasBrought(id)) continue;
+                    if (!botDue.TryGetValue(id, out var due)) { botDue[id] = Time.realtimeSinceStartup + 1.5f + (float)rng.NextDouble() * 3f; continue; }
+                    if (Time.realtimeSinceStartup < due) continue;
+                    var cats = host.Genres.Count > 0 ? host.Genres : Topics.Categories;
+                    var pool = cats.SelectMany(c => Topics.ByCategory[c]).OrderBy(_ => rng.Next()).Take(host.BringCount).ToList();
+                    botDue.Remove(id);
+                    host.SubmitTopics(id, pool);
+                }
+                return;
+            }
             if (host.Phase != "answer") { botDue.Clear(); return; }
             float now = Time.realtimeSinceStartup;
             foreach (var id in host.Participants)
@@ -444,6 +478,7 @@ namespace IshinDenshin
             NetBridge.Shutdown();
             host = null; view = null; solo = false; connecting = false; pendingNet = 0;
             pidToCid.Clear(); cidToPid.Clear(); botDue.Clear();
+            lastPhase = null; collectKey = null;
             answerKey = null; localSubmitted = false;
             topicKey = -1;
         }
@@ -506,9 +541,14 @@ namespace IshinDenshin
         PlayerInfo Me => view?.Player(clientId);
         bool AmParticipant => view != null && view.participants.Contains(clientId);
 
+        string lastPhase;
+
         void Render()
         {
             if (view == null) return;
+            bool entering = view.phase != lastPhase;
+            lastPhase = view.phase;
+            if (entering && view.phase == "collect") collectKey = null;   // 新しい持ち寄りが始まったら欄を空にする
             topBar.SetActive(true);
             tbRoom.text = solo ? "ひとりで練習" : "部屋 " + roomCode;
             var me = Me;
@@ -516,6 +556,7 @@ namespace IshinDenshin
             switch (view.phase)
             {
                 case "lobby": ShowScreen(sLobby); RenderLobby(); break;
+                case "collect": ShowScreen(sCollect); RenderCollect(); break;
                 case "topic": ShowScreen(sTopic); RenderTopic(); break;
                 case "answer": ShowScreen(sAnswer); RenderAnswer(); break;
                 case "reveal": ShowScreen(sReveal); RenderReveal(); break;
@@ -534,11 +575,50 @@ namespace IshinDenshin
             if (s != sReveal && s != sResult && s != sFinal) ClearCardTextures();
         }
 
-        string RulesText() =>
-            view.totalRounds + "ラウンド・制限時間" + view.timeLimit + "秒・" + (view.category == "all" ? "すべてのお題" : view.category) +
-            (view.hostPlays ? "・ホストも回答" : "・ホストは判定のみ");
+        string GenresText(List<string> g) => g == null || g.Count == 0 ? "すべてのジャンル" : string.Join("・", g);
 
-        // ----- 待機室 -----
+        string RulesText()
+        {
+            var parts = new List<string> { "お題：" + Modes.Label(view.mode) };
+            if (view.mode == Modes.Bring)
+            {
+                parts.Add("1人" + view.bringCount + "個持ち寄り");
+                if (view.mixCount > 0) parts.Add("ジャンルのお題" + view.mixCount + "個まぜる（" + GenresText(view.genres) + "）");
+                parts.Add(view.roundsSetting == 0 ? "山札ぜんぶ遊ぶ" : view.roundsSetting + "ラウンド");
+            }
+            else
+            {
+                parts.Add(GenresText(view.genres));
+                parts.Add(view.totalRounds + "ラウンド");
+            }
+            parts.Add("制限時間" + view.timeLimit + "秒");
+            parts.Add(view.hostPlays ? "ホストも回答" : "ホストは判定だけ");
+            return string.Join("\n", parts);
+        }
+
+        static string ModeDescription(string m) =>
+            m == Modes.Host ? "ホストが毎回お題を選んだり、自分で書いたりします。お題ノートからも選べます。" :
+            m == Modes.Bring ? "みんなが決まった数のお題を出し合って、全部まぜてランダムに出題します。誰のお題かは公開まで秘密！" :
+            "選んだジャンルからランダムに出題。ホストも含めて、誰もお題を知りません。";
+
+        // 値に合わせた雰囲気の言葉と色
+        static readonly Color MoodCalm = UIKit.Teal, MoodMid = UIKit.Hex("#f5a524"), MoodHot = UIKit.Coral, MoodWild = UIKit.Hex("#8b5cf6");
+        static (string, Color) RoundsMood(int v) =>
+            v == 0 ? ("持ち寄ったお題をぜんぶ遊ぶ", MoodWild) :
+            v <= 3 ? ("サクッとおためし", MoodCalm) :
+            v <= 7 ? ("ちょうどいい", MoodCalm) :
+            v <= 12 ? ("たっぷり遊ぶ", MoodMid) :
+            v <= 20 ? ("長期戦", MoodHot) : ("耐久レース！", MoodWild);
+        static (string, Color) TimeMood(int v) =>
+            v <= 15 ? ("電光石火！", MoodWild) :
+            v <= 30 ? ("サクサク", MoodHot) :
+            v <= 60 ? ("ふつう", MoodCalm) :
+            v <= 100 ? ("じっくり描ける", MoodCalm) : ("のんびり", MoodMid);
+        static (string, Color) BringMood(int v) =>
+            v <= 2 ? ("かるめ", MoodCalm) : v <= 5 ? ("ほどよく", MoodMid) : ("どっさり", MoodHot);
+        static (string, Color) MixMood(int v) =>
+            v == 0 ? ("持ち寄りのお題だけ", MoodCalm) : v <= 3 ? ("ちょい足し", MoodCalm) : v <= 9 ? ("けっこう混ぜる", MoodMid) : ("ジャンル多め", MoodHot);
+
         void RenderLobby()
         {
             lobbyCode.text = solo ? "練習" : roomCode;
@@ -548,38 +628,112 @@ namespace IshinDenshin
             for (int i = 0; i < view.players.Count; i++) PlayerRow(lobbyPlayers, view.players[i], i, false, 0);
             lobbySettings.gameObject.SetActive(isHost);
             lobbyWait.gameObject.SetActive(!isHost);
-            lobbyRules.text = "ルール：" + RulesText();
-            if (isHost)
+            lobbyRules.text = RulesText();
+            if (!isHost) return;
+
+            for (int i = 0; i < modeBtns.Count; i++) StyleChoice(modeBtns[i], host.Mode == ModeIds[i]);
+            modeDesc.text = ModeDescription(host.Mode);
+            bool bring = host.Mode == Modes.Bring;
+            bringArea.gameObject.SetActive(bring);
+            genreTitle.text = bring ? "まぜるお題・足りないときのお題のジャンル（いくつでも）" :
+                host.Mode == Modes.Host ? "おすすめのお題に使うジャンル（いくつでも）" : "お題のジャンル（いくつでも）";
+            StyleChoice(btnAllGenres, host.Genres.Count == 0);
+            foreach (var kv in genreBtns) StyleChoice(kv.Value, host.Genres.Contains(kv.Key));
+
+            dialRounds.Min = bring ? 0 : GameHost.RoundsMin;
+            dialRounds.SetValue(host.RoundsSetting, false);
+            dialTime.SetValue(host.TimeLimit, false);
+            dialBring.SetValue(host.BringCount, false);
+            dialMix.SetValue(host.MixCount, false);
+
+            btnHostPlays.Text = host.HostPlays ? "ホストも回答する：ON" : "ホストも回答する：OFF（判定だけ）";
+            StyleChoice(btnHostPlays, host.HostPlays);
+            bool enough = conn >= 2;
+            btnStart.Interactable = enough;
+            btnStart.Text = enough ? "ゲーム開始" : "あと1人以上まっています…";
+        }
+
+        static void StyleChoice(UIKit.Btn b, bool on)
+        {
+            b.SetColors(on ? UIKit.Coral : UIKit.Cream, on ? Color.white : UIKit.Ink);
+            b.border.color = on ? UIKit.CoralD : UIKit.Line;
+        }
+
+        // ----- 持ち寄り -----
+        void RenderCollect()
+        {
+            var me = Me;
+            int n = Mathf.Max(1, view.bringCount);
+            var key = roomCode + ":" + n;
+            if (collectKey != key || collectFields.Count != n)
             {
-                optRounds.Text = "ラウンド数：" + host.TotalRounds;
-                optTime.Text = "制限時間：" + host.TimeLimit + "秒";
-                optCat.Text = "お題：" + (host.Category == "all" ? "すべて" : host.Category);
-                optHostPlays.Text = "ホストも回答：" + (host.HostPlays ? "する" : "しない");
-                bool enough = conn >= 2;
-                btnStart.Interactable = enough;
-                btnStart.Text = enough ? "ゲーム開始" : "あと1人以上まっています…";
+                collectKey = key;
+                collectEditing = false;
+                UIKit.ClearChildren(collectSlots);
+                collectFields.Clear();
+                for (int i = 0; i < n; i++)
+                {
+                    var f = MakeField(collectSlots, "お題 " + (i + 1) + " を入力（40文字まで）", "お題 " + (i + 1) + "（タップして入力）", GameHost.MaxTopicLen, 28, 80, _ => UpdateCollectButton());
+                    collectFields.Add(f);
+                }
             }
+            collectInfo.text = "1人 " + n + " 個のお題を出してね。誰のお題かは公開まで秘密！";
+            int done = view.players.Count(p => p.connected && p.submitted);
+            int total = view.players.Count(p => p.connected);
+            collectProgress.text = "提出した人：" + done + " / " + total + " 人　（集まったお題 " + view.broughtTotal + " 個）";
+            bool submitted = me != null && me.submitted && !collectEditing;
+            collectInput.gameObject.SetActive(!submitted);
+            collectSent.gameObject.SetActive(submitted);
+            collectHost.gameObject.SetActive(isHost);
+            UIKit.ClearChildren(collectStatus);
+            foreach (var p in view.players)
+            {
+                if (!p.connected) continue;
+                var chip = UIKit.Img(collectStatus, "Chip", p.submitted ? UIKit.Hex("#dff5ec") : UIKit.Hex("#f5ede5"), UIKit.Round, 2.5f);
+                var t = UIKit.Label(chip.transform, (p.submitted ? "✓ " : "… ") + p.name, 24, p.submitted ? UIKit.Ok : UIKit.Muted);
+                t.horizontalOverflow = HorizontalWrapMode.Overflow;
+                UIKit.Stretch(t.rectTransform, 8, 8, 0, 0);
+            }
+            UpdateCollectButton();
         }
 
-        void CycleRule(int which)
+        List<string> CollectValues() => collectFields.Select(f => f.Value.Trim()).Where(v => v.Length > 0).Distinct().ToList();
+
+        UIKit.Btn btnBringSubmit;
+        void UpdateCollectButton()
         {
-            if (host == null) return;
-            int rounds = host.TotalRounds, time = host.TimeLimit;
-            string cat = host.Category;
-            bool hp = host.HostPlays;
-            if (which == 0) rounds = Next(RoundOptions, rounds);
-            if (which == 1) time = Next(TimeOptions, time);
-            if (which == 2) cat = NextCategory(cat);
-            if (which == 3) hp = !hp;
-            host.SetRules(rounds, time, cat, hp);
+            if (btnBringSubmit == null) return;
+            int have = CollectValues().Count, need = collectFields.Count;
+            btnBringSubmit.Interactable = have > 0;
+            btnBringSubmit.Text = have >= need ? "このお題で出す" : "このお題で出す（" + have + " / " + need + "）";
         }
 
-        static int Next(int[] arr, int v) { int i = Array.IndexOf(arr, v); return arr[(i + 1) % arr.Length]; }
-        static string NextCategory(string cat)
+        void FillCollectRandom()
         {
-            var all = new List<string> { "all" }; all.AddRange(Topics.Categories);
-            int i = all.IndexOf(cat);
-            return all[(i + 1) % all.Count];
+            var have = new HashSet<string>(CollectValues());
+            var fromNote = new Queue<string>(TopicNote.Random(collectFields.Count, rng, have));
+            var cats = view.genres.Count > 0 ? view.genres : Topics.Categories;
+            var genrePool = cats.SelectMany(c => Topics.ByCategory.TryGetValue(c, out var a) ? a : new string[0])
+                .Where(t => !have.Contains(t)).OrderBy(_ => rng.Next()).ToList();
+            int gi = 0;
+            foreach (var f in collectFields)
+            {
+                if (f.Value.Trim().Length > 0) continue;
+                string t = fromNote.Count > 0 ? fromNote.Dequeue() : gi < genrePool.Count ? genrePool[gi++] : null;
+                if (t == null) break;
+                f.Set(t, false);
+            }
+            UpdateCollectButton();
+        }
+
+        void SubmitCollect()
+        {
+            var list = CollectValues();
+            if (list.Count == 0) { Toast("お題を1つ以上入れてください"); return; }
+            collectEditing = false;
+            if (isHost) host.SubmitTopics(clientId, list);
+            else Send("host", new D { { "t", "topics" }, { "list", list.Cast<object>().ToList() } });
+            Toast("お題を出しました！");
         }
 
         // ----- お題 -----
@@ -592,7 +746,6 @@ namespace IshinDenshin
             if (isHost)
             {
                 topicText.text = host.Topic;
-                topicCatBtn.Text = "カテゴリ：" + (host.Category == "all" ? "すべて" : host.Category);
                 if (topicKey != view.round) { topicKey = view.round; fTopic.Set("", false); fExample.Set("", false); }
             }
             RenderScores(topicScores, null);
@@ -731,8 +884,7 @@ namespace IshinDenshin
             if (view == null || view.phase != "reveal") return;
             revRound.text = "ラウンド " + view.round + " / " + view.totalRounds + "　回答オープン！";
             revTopic.text = view.topic;
-            revExample.gameObject.SetActive(!string.IsNullOrEmpty(view.example));
-            revExample.text = "正解例：" + view.example;
+            SetInfoLine(revExample);
             ClearCardTextures();
             UIKit.ClearChildren(revAnswers);
             foreach (var id in view.participants)
@@ -760,8 +912,7 @@ namespace IshinDenshin
             resRound.text = "ラウンド " + view.round + " / " + view.totalRounds + "　結果";
             resTopic.text = view.topic;
             resBonus.gameObject.SetActive(view.allBonus);
-            resExample.gameObject.SetActive(!string.IsNullOrEmpty(view.example));
-            resExample.text = "正解例：" + view.example;
+            SetInfoLine(resExample);
             ClearCardTextures();
             UIKit.ClearChildren(resAnswers);
             foreach (var id in view.participants)
@@ -816,7 +967,8 @@ namespace IshinDenshin
             {
                 finBestTopic.text = "ラウンド" + best.round + "「" + best.topic + "」";
                 int ok = best.entries.Count(x => x.correct);
-                finBestRate.text = best.entries.Count + "人中 " + ok + "人が正解" + (best.allBonus ? "（全員正解！）" : "");
+                finBestRate.text = best.entries.Count + "人中 " + ok + "人が成功" + (best.allBonus ? "（全員成功！）" : "") +
+                    (best.topicBy != "" ? "　出題：" + best.topicBy + " さん" : "");
                 foreach (var e in best.entries) AnswerCard(finBestAnswers, e.id, e.name, e.answer, e.correct, null, false, null);
             }
             finHost.gameObject.SetActive(isHost);
@@ -934,8 +1086,8 @@ namespace IshinDenshin
                 var row = UIKit.Rect("Judge", card.transform);
                 UIKit.HL(row, 0, 8);
                 UIKit.LE(row, 60);
-                var okB = UIKit.Button(row, "○ 正解", judgeValue == true ? UIKit.Ok : Color.white, judgeValue == true ? Color.white : UIKit.Ink, 24, 56, () => OnJudge(id, true), false, 2f);
-                var ngB = UIKit.Button(row, "× 不正解", judgeValue == false ? UIKit.Ng : Color.white, judgeValue == false ? Color.white : UIKit.Ink, 24, 56, () => OnJudge(id, false), false, 2f);
+                var okB = UIKit.Button(row, "○ 成功", judgeValue == true ? UIKit.Ok : Color.white, judgeValue == true ? Color.white : UIKit.Ink, 24, 56, () => OnJudge(id, true), false, 2f);
+                var ngB = UIKit.Button(row, "× 失敗", judgeValue == false ? UIKit.Ng : Color.white, judgeValue == false ? Color.white : UIKit.Ink, 24, 56, () => OnJudge(id, false), false, 2f);
                 if (judgeValue == true) okB.border.color = UIKit.Ok;
                 if (judgeValue == false) ngB.border.color = UIKit.Ng;
             }
@@ -1043,6 +1195,8 @@ namespace IshinDenshin
 
             sHome = NewScreen("Home"); BuildHome(sHome.content);
             sLobby = NewScreen("Lobby"); BuildLobby(sLobby.content);
+            sCollect = NewScreen("Collect"); BuildCollect(sCollect.content);
+            sNote = NewScreen("Note"); BuildNote(sNote.content);
             sTopic = NewScreen("Topic"); BuildTopic(sTopic.content);
             sAnswer = NewScreen("Answer"); BuildAnswer(sAnswer.content);
             sReveal = NewScreen("Reveal"); BuildReveal(sReveal.content);
@@ -1115,11 +1269,7 @@ namespace IshinDenshin
                 UIKit.Stretch(t.rectTransform, 22, 22, 0, 0);
                 f.valueText = t;
                 var b = box.gameObject.AddComponent<Button>();
-                b.onClick.AddListener(() =>
-                {
-                    pendingField = f;
-                    NetBridge.ShowInput(f.Title, f.Value, f.MaxLen, f.Placeholder);
-                });
+                b.onClick.AddListener(() => AskText(f.Title, f.Value, f.MaxLen, f.Placeholder, v => f.Set(v, true)));
             }
             else
             {
@@ -1223,6 +1373,7 @@ namespace IshinDenshin
                 StartGuest(code);
             });
             homeStatus = UIKit.Label(card, "", 26, UIKit.CoralD);
+            UIKit.Button(c, "お題ノート（自分のお題を作る）", UIKit.Gold, UIKit.Ink, 30, 86, OpenNote, true, 1.6f);
             UIKit.Button(c, "ひとりで練習（ボット2人と遊ぶ）", Color.white, UIKit.Ink, 28, 76, () =>
             {
                 if (!ReadName()) return;
@@ -1234,8 +1385,9 @@ namespace IshinDenshin
             UIKit.Label(how,
                 "1. ホストが部屋を作って、部屋コードを友だちに伝えます。\n" +
                 "2. お題が出たら、制限時間内に手書きか文字で答えます。ほかの人の答えは見えません。\n" +
-                "3. 全員の答えを同時に公開。ホストが「正解」「不正解」を判定します。\n" +
-                "4. 正解で1点。全員正解ならみんなにボーナス2点！",
+                "3. 全員の答えを同時に公開。そろったかどうか、ホストが「成功」「失敗」を判定します。\n" +
+                "4. 成功で1点。全員成功ならみんなにボーナス2点！\n" +
+                "お題の出し方は「ランダム」「ホストが出す」「みんなで持ち寄り」から選べます。",
                 24, UIKit.Muted, TextAnchor.UpperLeft);
         }
 
@@ -1260,20 +1412,221 @@ namespace IshinDenshin
             lobbyPlayers = UIKit.Rect("List", players);
             UIKit.VL(lobbyPlayers, 0, 10);
 
-            lobbySettings = UIKit.Card(c);
-            Title(lobbySettings, "ルール");
-            UIKit.Label(lobbySettings, "ボタンを押すと切り替わります", 22, UIKit.Muted, TextAnchor.MiddleLeft);
-            optRounds = UIKit.Button(lobbySettings, "", UIKit.Cream, UIKit.Ink, 28, 72, () => CycleRule(0), false, 1.8f);
-            optTime = UIKit.Button(lobbySettings, "", UIKit.Cream, UIKit.Ink, 28, 72, () => CycleRule(1), false, 1.8f);
-            optCat = UIKit.Button(lobbySettings, "", UIKit.Cream, UIKit.Ink, 28, 72, () => CycleRule(2), false, 1.8f);
-            optHostPlays = UIKit.Button(lobbySettings, "", UIKit.Cream, UIKit.Ink, 28, 72, () => CycleRule(3), false, 1.8f);
-            UIKit.Label(lobbySettings, "ホストは遊んでいる間この画面を閉じたり、別のタブ・アプリに切り替えたりしないでください（ホストが部屋を管理しています）。",
+            lobbySettings = UIKit.Rect("Settings", c);
+            UIKit.VL(lobbySettings, 0, 18);
+
+            // お題の出し方
+            var modeCard = UIKit.Card(lobbySettings);
+            Title(modeCard, "お題の出し方");
+            var modeLabels = new[] { "ランダム\n誰もお題を知らない", "ホストが出す\n選ぶ・書く", "みんなで持ち寄り\n全部まぜて出題" };
+            var modeRow = UIKit.Rect("Modes", modeCard);
+            UIKit.HL(modeRow, 0, 10);
+            UIKit.LE(modeRow, 110);
+            for (int i = 0; i < ModeIds.Length; i++)
+            {
+                var id = ModeIds[i];
+                var b = UIKit.Button(modeRow, modeLabels[i], UIKit.Cream, UIKit.Ink, 24, 106, () => host?.SetMode(id), false, 1.6f);
+                b.label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                b.label.lineSpacing = 1.15f;
+                modeBtns.Add(b);
+            }
+            modeDesc = UIKit.Label(modeCard, "", 24, UIKit.Muted, TextAnchor.UpperLeft);
+
+            // 持ち寄りの設定
+            bringArea = UIKit.Card(lobbySettings);
+            Title(bringArea, "持ち寄りの設定");
+            dialBring = Dial.Create(bringArea, "1人が出すお題の数", "個", GameHost.BringMin, GameHost.BringMax, 1, 190, v => host?.SetBringCount(v));
+            dialBring.Mood = v => BringMood(v);
+            dialMix = Dial.Create(bringArea, "まぜるジャンルのお題", "個", GameHost.MixMin, GameHost.MixMax, 1, 190, v => host?.SetMixCount(v));
+            dialMix.Mood = v => MixMood(v);
+
+            // ジャンル（複数選択）
+            var genreCard = UIKit.Card(lobbySettings);
+            genreTitle = Title(genreCard, "お題のジャンル", 30);
+            var grid = UIKit.Rect("Genres", genreCard);
+            var gl = grid.gameObject.AddComponent<GridLayoutGroup>();
+            gl.cellSize = new Vector2(196, 66);
+            gl.spacing = new Vector2(10, 10);
+            gl.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            gl.constraintCount = 3;
+            btnAllGenres = UIKit.Button(grid, "すべて", UIKit.Cream, UIKit.Ink, 26, 0, () => host?.SetGenres(null), false, 2f);
+            foreach (var g in Topics.Categories)
+            {
+                var gg = g;
+                genreBtns[g] = UIKit.Button(grid, g, UIKit.Cream, UIKit.Ink, 26, 0, () => host?.ToggleGenre(gg), false, 2f);
+            }
+
+            // ラウンド数と時間（ダイヤル）
+            var dialCard = UIKit.Card(lobbySettings);
+            Title(dialCard, "ラウンド数と制限時間");
+            UIKit.Label(dialCard, "ダイヤルを回すか、−／＋で調整できます", 22, UIKit.Muted, TextAnchor.MiddleLeft);
+            dialRounds = Dial.Create(dialCard, "ラウンド数", "ラウンド", GameHost.RoundsMin, GameHost.RoundsMax, 1, 210, v => host?.SetRounds(v));
+            dialRounds.Format = v => v == 0 ? "全部" : v.ToString();
+            dialRounds.Mood = v => RoundsMood(v);
+            dialTime = Dial.Create(dialCard, "制限時間", "秒", GameHost.TimeMin, GameHost.TimeMax, 5, 210, v => host?.SetTimeLimit(v));
+            dialTime.Mood = v => TimeMood(v);
+
+            var startCard = UIKit.Card(lobbySettings);
+            btnHostPlays = UIKit.Button(startCard, "", UIKit.Cream, UIKit.Ink, 28, 76, () => host?.SetHostPlays(!host.HostPlays), false, 1.8f);
+            UIKit.Label(startCard, "ホストは遊んでいる間この画面を閉じたり、別のタブ・アプリに切り替えたりしないでください（ホストが部屋を管理しています）。",
                 22, UIKit.Muted, TextAnchor.UpperLeft);
-            btnStart = UIKit.Button(lobbySettings, "ゲーム開始", UIKit.Coral, Color.white, 34, 96, () => host?.StartGame());
+            btnStart = UIKit.Button(startCard, "ゲーム開始", UIKit.Coral, Color.white, 34, 96, () => host?.StartGame());
 
             lobbyWait = UIKit.Card(c);
             Waiting(lobbyWait, "ホストの開始を待っています");
             lobbyRules = UIKit.Label(lobbyWait, "", 24, UIKit.Muted);
+        }
+
+        // ----- 持ち寄り -----
+        void BuildCollect(Transform c)
+        {
+            var title = RoundLabel(c);
+            title.text = "お題を持ち寄ろう";
+            var info = UIKit.Card(c);
+            collectInfo = UIKit.Label(info, "", 28, UIKit.Ink);
+            collectProgress = UIKit.Label(info, "", 24, UIKit.Muted);
+
+            collectInput = UIKit.Card(c);
+            Title(collectInput, "あなたのお題");
+            collectSlots = UIKit.Rect("Slots", collectInput);
+            UIKit.VL(collectSlots, 0, 10);
+            var row = UIKit.Rect("Row", collectInput);
+            UIKit.HL(row, 0, 10);
+            UIKit.LE(row, 72);
+            UIKit.Button(row, "ノートから選ぶ", UIKit.Cream, UIKit.Ink, 26, 68, () => OpenPicker("お題ノートから選ぶ", t =>
+            {
+                if (CollectValues().Contains(t)) { Toast("もう入っています"); return; }
+                var empty = collectFields.FirstOrDefault(f => f.Value.Trim().Length == 0);
+                if (empty == null) { Toast("空いている欄がありません"); return; }
+                empty.Set(t, true);
+            }), false, 1.8f);
+            UIKit.Button(row, "おまかせで埋める", UIKit.Cream, UIKit.Ink, 26, 68, FillCollectRandom, false, 1.8f);
+            btnBringSubmit = UIKit.Button(collectInput, "このお題で出す", UIKit.Coral, Color.white, 34, 96, SubmitCollect);
+
+            collectSent = UIKit.Card(c);
+            UIKit.Label(collectSent, "✓ お題を出しました", 40, UIKit.Ok);
+            Waiting(collectSent, "ほかの人を待っています");
+            var redo = UIKit.Button(collectSent, "お題を出し直す", Color.white, UIKit.Ink, 26, 70, () => { collectEditing = true; RenderCollect(); }, false, 1.8f);
+
+            var st = UIKit.Card(c);
+            Title(st, "提出状況");
+            collectStatus = UIKit.Rect("Chips", st);
+            var g = collectStatus.gameObject.AddComponent<GridLayoutGroup>();
+            g.cellSize = new Vector2(196, 54);
+            g.spacing = new Vector2(10, 10);
+            g.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            g.constraintCount = 3;
+
+            collectHost = UIKit.Card(c);
+            UIKit.Label(collectHost, "全員が出すと自動で始まります。待ちきれないときは締め切れます（足りない分はジャンルのお題で補います）。", 22, UIKit.Muted, TextAnchor.UpperLeft);
+            UIKit.Button(collectHost, "締め切って始める", Color.white, UIKit.Ink, 30, 84, () =>
+                Modal("持ち寄りを締め切って始めますか？", ("もどる", false, null), ("始める", true, () => host?.CloseCollect())));
+        }
+
+        // ----- お題ノート -----
+        void BuildNote(Transform c)
+        {
+            var head = UIKit.Rect("Head", c);
+            UIKit.HL(head, 0, 12, TextAnchor.MiddleLeft, false);
+            UIKit.LE(head, 70);
+            var back = UIKit.Button(head, "← もどる", Color.white, UIKit.Ink, 26, 64, () => ShowScreen(sHome), false, 2.5f);
+            UIKit.LE(back.bg, 64, 64, 170, 0);
+            var t = UIKit.Label(head, "お題ノート", 40, UIKit.Ink, TextAnchor.MiddleLeft);
+            UIKit.LE(t, -1, -1, -1, 1);
+            UIKit.Label(c, "自分で考えたお題をためておけます。「みんなで持ち寄り」や「ホストが出す」のときに、ノートからすぐ選べます。お題はこの端末に保存されます。",
+                24, UIKit.Muted, TextAnchor.UpperLeft);
+
+            var add = UIKit.Card(c);
+            Title(add, "お題を追加");
+            fNoteNew = MakeField(add, "新しいお題（40文字まで）", "例：無人島に持っていくなら？", GameHost.MaxTopicLen, 28, 84, null);
+            UIKit.Button(add, "ノートに追加", UIKit.Teal, Color.white, 32, 84, () =>
+            {
+                var v = fNoteNew.Value.Trim();
+                if (v.Length == 0) { Toast("お題を入力してください"); return; }
+                if (!TopicNote.Add(v)) { Toast(TopicNote.Items.Contains(v) ? "同じお題がもうあります" : "これ以上追加できません"); return; }
+                fNoteNew.Set("", false);
+                Toast("ノートに追加しました");
+                RenderNote();
+            });
+
+            var listCard = UIKit.Card(c);
+            noteCount = Title(listCard, "保存したお題");
+            noteList = UIKit.Rect("List", listCard);
+            UIKit.VL(noteList, 0, 10);
+        }
+
+        void OpenNote()
+        {
+            topBar.SetActive(false);
+            ShowScreen(sNote);
+            RenderNote();
+        }
+
+        void RenderNote()
+        {
+            var items = TopicNote.Items;
+            noteCount.text = "保存したお題（" + items.Count + "個）";
+            UIKit.ClearChildren(noteList);
+            if (items.Count == 0)
+            {
+                UIKit.Label(noteList, "まだありません。上の欄から追加してみよう！", 24, UIKit.Muted);
+                return;
+            }
+            foreach (var item in items.ToList())
+            {
+                var topic = item;
+                var row = UIKit.Img(noteList, "Item", UIKit.Cream, UIKit.Round, 1.8f);
+                UIKit.HL(row, 0, 10, TextAnchor.MiddleLeft, false).padding = new RectOffset(18, 10, 8, 8);
+                UIKit.LE(row, 78);
+                var lbl = UIKit.Label(row.transform, topic, 26, UIKit.Ink, TextAnchor.MiddleLeft);
+                lbl.resizeTextForBestFit = true; lbl.resizeTextMinSize = 16; lbl.resizeTextMaxSize = 26;
+                lbl.verticalOverflow = VerticalWrapMode.Truncate;
+                UIKit.LE(lbl, -1, -1, -1, 1);
+                if (NetBridge.NativeTextInput)
+                {
+                    var edit = UIKit.Button(row.transform, "直す", Color.white, UIKit.Ink, 22, 58, () =>
+                        AskText("お題を直す（空にすると削除）", topic, GameHost.MaxTopicLen, "", v => { TopicNote.Replace(topic, v); RenderNote(); }), false, 2.5f);
+                    UIKit.LE(edit.bg, 58, 58, 86, 0);
+                }
+                var del = UIKit.Button(row.transform, "削除", Color.white, UIKit.Ng, 22, 58, () => { TopicNote.Remove(topic); RenderNote(); }, false, 2.5f);
+                UIKit.LE(del.bg, 58, 58, 86, 0);
+            }
+        }
+
+        // ----- 選択リスト（ノートから選ぶ） -----
+        void OpenPicker(string title, Action<string> onPick)
+        {
+            pickerTitle.text = title;
+            UIKit.ClearChildren(pickerList);
+            var items = TopicNote.Items;
+            if (items.Count == 0)
+                UIKit.Label(pickerList, "お題ノートが空です。\nホーム画面の「お題ノート」で作っておくと、ここからすぐ選べます。", 26, UIKit.Muted);
+            foreach (var item in items)
+            {
+                var topic = item;
+                var b = UIKit.Button(pickerList, topic, UIKit.Cream, UIKit.Ink, 26, 76, () => { pickerRoot.gameObject.SetActive(false); onPick(topic); }, false, 1.8f);
+                b.label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                b.label.resizeTextForBestFit = true; b.label.resizeTextMinSize = 16; b.label.resizeTextMaxSize = 26;
+            }
+            pickerRoot.gameObject.SetActive(true);
+            pickerRoot.SetAsLastSibling();
+        }
+
+        void AskText(string title, string value, int maxLen, string placeholder, Action<string> cb)
+        {
+            if (!NetBridge.NativeTextInput) return;
+            pendingInput = cb;
+            NetBridge.ShowInput(title, value, maxLen, placeholder);
+        }
+
+        void SetInfoLine(Text t)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(view.topicBy)) parts.Add("出題：" + view.topicBy + " さん");
+            else if (!string.IsNullOrEmpty(view.topicGenre)) parts.Add("ジャンル：" + view.topicGenre);
+            if (!string.IsNullOrEmpty(view.example)) parts.Add("答えの例：" + view.example);
+            t.gameObject.SetActive(parts.Count > 0);
+            t.text = string.Join("　／　", parts);
         }
 
         // ----- お題 -----
@@ -1289,13 +1642,13 @@ namespace IshinDenshin
             UIKit.HL(row, 0, 12);
             UIKit.LE(row, 76);
             UIKit.Button(row, "別のお題", Color.white, UIKit.Ink, 28, 70, () => host?.ShuffleTopic());
-            topicCatBtn = UIKit.Button(row, "カテゴリ", UIKit.Cream, UIKit.Ink, 26, 70, () => host?.SetTopicCategory(NextCategory(host.Category)), false, 1.8f);
+            UIKit.Button(row, "ノートから選ぶ", UIKit.Cream, UIKit.Ink, 26, 70, () => OpenPicker("お題ノートから選ぶ", t => fTopic.Set(t, true)), false, 1.8f);
 
             var card2 = UIKit.Card(topicHost);
             UIKit.Label(card2, "自分でお題を書く（任意）", 24, UIKit.Muted, TextAnchor.MiddleLeft);
             fTopic = MakeField(card2, "お題を入力（40文字まで）", "例：好きな飲み物は？", 40, 30, 84, null);
-            UIKit.Label(card2, "正解例（任意・公開時にみんなに表示）", 24, UIKit.Muted, TextAnchor.MiddleLeft);
-            fExample = MakeField(card2, "正解例を入力（30文字まで）", "例：お茶", 30, 30, 84, null);
+            UIKit.Label(card2, "答えの例（任意・公開時にみんなに表示）", 24, UIKit.Muted, TextAnchor.MiddleLeft);
+            fExample = MakeField(card2, "答えの例を入力（30文字まで）", "例：お茶", 30, 30, 84, null);
             UIKit.Button(card2, "このお題でスタート", UIKit.Coral, Color.white, 34, 96, () =>
             {
                 if (host == null) return;
@@ -1431,11 +1784,11 @@ namespace IshinDenshin
             revExample = UIKit.Label(c, "", 28, UIKit.TealD);
             revAnswers = Grid(c);
             revHost = UIKit.Card(c);
-            UIKit.Label(revHost, "各回答に「○ 正解」か「× 不正解」を付けて確定してください。確定後は変更できません。", 24, UIKit.Muted, TextAnchor.UpperLeft);
+            UIKit.Label(revHost, "各回答に「○ 成功」か「× 失敗」を付けて確定してください。確定後は変更できません。", 24, UIKit.Muted, TextAnchor.UpperLeft);
             var row = UIKit.Rect("Row", revHost);
             UIKit.HL(row, 0, 12);
             UIKit.LE(row, 92);
-            UIKit.Button(row, "全員 ○", Color.white, UIKit.Ink, 30, 88, () => { host?.JudgeAllOk(); RenderReveal(); });
+            UIKit.Button(row, "全員 成功", Color.white, UIKit.Ink, 30, 88, () => { host?.JudgeAllOk(); RenderReveal(); });
             btnConfirm = UIKit.Button(row, "判定を確定する", UIKit.Coral, Color.white, 30, 88, () =>
                 Modal("この判定で確定しますか？ 確定後は変更できません。", ("もどる", false, null), ("確定する", true, () => host?.Confirm())));
             revWait = UIKit.Card(c);
@@ -1450,7 +1803,7 @@ namespace IshinDenshin
             var bonus = UIKit.Img(c, "Bonus", UIKit.Gold, UIKit.Round, 1.6f);
             UIKit.Border(bonus.transform, UIKit.Ink, 1.4f);
             UIKit.VL(bonus, 18, 0);
-            UIKit.Label(bonus.transform, "全員正解！ 以心伝心ボーナス +2点", 32, UIKit.Ink);
+            UIKit.Label(bonus.transform, "全員成功！ 以心伝心ボーナス +2点", 32, UIKit.Ink);
             resBonus = bonus.rectTransform;
             resExample = UIKit.Label(c, "", 28, UIKit.TealD);
             resAnswers = Grid(c);
@@ -1523,6 +1876,37 @@ namespace IshinDenshin
             UIKit.HL(modalButtons, 0, 14);
             UIKit.LE(modalButtons, 86);
             dim.gameObject.SetActive(false);
+
+            // ノートから選ぶリスト
+            var pdim = UIKit.Img(overlayRoot, "Picker", UIKit.Alpha(UIKit.Ink, 0.5f));
+            UIKit.Stretch(pdim.rectTransform);
+            pickerRoot = pdim.rectTransform;
+            var pbox = UIKit.Img(pdim.transform, "Box", UIKit.Bg, UIKit.Round, 1f);
+            var pbr = pbox.rectTransform;
+            pbr.anchorMin = new Vector2(0.5f, 0.08f); pbr.anchorMax = new Vector2(0.5f, 0.92f);
+            pbr.sizeDelta = new Vector2(640, 0);
+            pickerTitle = UIKit.Label(pbox.transform, "", 32, UIKit.Ink);
+            var ptr = pickerTitle.rectTransform;
+            ptr.anchorMin = new Vector2(0, 1); ptr.anchorMax = new Vector2(1, 1); ptr.pivot = new Vector2(0.5f, 1);
+            ptr.sizeDelta = new Vector2(-40, 80); ptr.anchoredPosition = new Vector2(0, -10);
+            var psr = UIKit.Rect("Scroll", pbox.transform);
+            UIKit.Stretch(psr, 20, 20, 96, 110);
+            var scroll = psr.gameObject.AddComponent<ScrollRect>();
+            scroll.horizontal = false; scroll.scrollSensitivity = 40;
+            var pvp = UIKit.Img(psr, "Viewport", new Color(1, 1, 1, 0));
+            UIKit.Stretch(pvp.rectTransform);
+            pvp.gameObject.AddComponent<RectMask2D>();
+            pickerList = UIKit.Rect("List", pvp.transform);
+            pickerList.anchorMin = new Vector2(0, 1); pickerList.anchorMax = new Vector2(1, 1); pickerList.pivot = new Vector2(0.5f, 1);
+            pickerList.sizeDelta = Vector2.zero;
+            UIKit.VL(pickerList, 0, 10);
+            pickerList.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            scroll.viewport = pvp.rectTransform; scroll.content = pickerList;
+            var pclose = UIKit.Button(pbox.transform, "とじる", Color.white, UIKit.Ink, 28, 0, () => pickerRoot.gameObject.SetActive(false), false, 2f);
+            var pcr = pclose.bg.rectTransform;
+            pcr.anchorMin = new Vector2(0.5f, 0); pcr.anchorMax = new Vector2(0.5f, 0); pcr.pivot = new Vector2(0.5f, 0);
+            pcr.sizeDelta = new Vector2(240, 76); pcr.anchoredPosition = new Vector2(0, 20);
+            pdim.gameObject.SetActive(false);
 
             // 手書き回答の拡大表示
             var vdim = UIKit.Img(overlayRoot, "Viewer", UIKit.Alpha(UIKit.Ink, 0.55f));

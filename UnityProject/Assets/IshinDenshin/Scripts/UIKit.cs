@@ -11,6 +11,7 @@ namespace IshinDenshin
         public static Sprite Round;        // 角丸（塗り）
         public static Sprite RoundLine;    // 角丸（枠線）
         public static Sprite Circle;
+        public static Sprite Ring;         // ドーナツ形（ダイヤル用）
 
         public static readonly Color Bg = Hex("#fff6ec");
         public static readonly Color Ink = Hex("#3a2e2a");
@@ -44,6 +45,7 @@ namespace IshinDenshin
             Round = MakeRoundSprite(96, 32, 0);
             RoundLine = MakeRoundSprite(96, 32, 4);
             Circle = MakeRoundSprite(128, 64, 0);
+            Ring = MakeRoundSprite(128, 64, 14);
         }
 
         // 角丸の距離関数でアンチエイリアス付きのスプライトを作る

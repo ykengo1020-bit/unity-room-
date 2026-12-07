@@ -1,4 +1,4 @@
-// 通信でやり取りするデータ。ブラウザ版（GitHub Pages 版）と同じ形式なので、お互いの部屋に参加できる。
+// 通信でやり取りするデータ。
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -143,6 +143,8 @@ namespace IshinDenshin
         public int round;
         public string topic = "";
         public string example = "";
+        public string topicBy = "";
+        public string topicGenre = "";
         public bool allBonus;
         public List<HistEntry> entries = new List<HistEntry>();
 
@@ -151,7 +153,7 @@ namespace IshinDenshin
             var es = new List<object>();
             foreach (var e in entries)
                 es.Add(new D { { "id", e.id }, { "name", e.name }, { "answer", e.answer.ToDict() }, { "correct", e.correct } });
-            return new D { { "round", round }, { "topic", topic }, { "example", example }, { "allBonus", allBonus }, { "entries", es } };
+            return new D { { "round", round }, { "topic", topic }, { "example", example }, { "topicBy", topicBy }, { "topicGenre", topicGenre }, { "allBonus", allBonus }, { "entries", es } };
         }
 
         public static HistRound FromDict(D d)
@@ -161,6 +163,8 @@ namespace IshinDenshin
                 round = Json.Int(d, "round"),
                 topic = Json.Str(d, "topic"),
                 example = Json.Str(d, "example"),
+                topicBy = Json.Str(d, "topicBy"),
+                topicGenre = Json.Str(d, "topicGenre"),
                 allBonus = Json.Bool(d, "allBonus"),
             };
             var arr = Json.Arr(Json.Get(d, "entries"));
@@ -184,13 +188,20 @@ namespace IshinDenshin
     /// <summary>ホストから全員に配られる、画面表示用の公開状態。</summary>
     public class GameView
     {
-        public string phase = "lobby";   // lobby / topic / answer / reveal / result / final
+        public string phase = "lobby";   // lobby / collect / topic / answer / reveal / result / final
         public int round;
         public int totalRounds = 5;
         public int timeLimit = 60;
         public bool hostPlays = true;
-        public string category = "all";
+        public string mode = Modes.Random;
+        public List<string> genres = new List<string>();   // 空 = すべて
+        public int roundsSetting = 5;
+        public int bringCount = 3;
+        public int mixCount;
+        public int broughtTotal;
         public string topic = "";
+        public string topicBy = "";      // reveal / result のときだけ
+        public string topicGenre = "";   // reveal / result のときだけ
         public string hostId = "";
         public double remaining;         // 回答の残り時間（ミリ秒）
         public List<string> participants = new List<string>();
@@ -220,7 +231,9 @@ namespace IshinDenshin
             var d = new D
             {
                 { "phase", phase }, { "round", round }, { "totalRounds", totalRounds }, { "timeLimit", timeLimit },
-                { "hostPlays", hostPlays }, { "category", category }, { "topic", topic }, { "hostId", hostId },
+                { "hostPlays", hostPlays }, { "mode", mode }, { "genres", new List<object>(genres) }, { "roundsSetting", roundsSetting },
+                { "bringCount", bringCount }, { "mixCount", mixCount }, { "broughtTotal", broughtTotal },
+                { "topic", topic }, { "topicBy", topicBy }, { "topicGenre", topicGenre }, { "hostId", hostId },
                 { "remaining", remaining }, { "participants", new List<object>(participants) }, { "players", ps },
             };
             if (answers != null)
@@ -254,13 +267,21 @@ namespace IshinDenshin
                 totalRounds = Json.Int(d, "totalRounds", 5),
                 timeLimit = Math.Max(1, Json.Int(d, "timeLimit", 60)),
                 hostPlays = Json.Bool(d, "hostPlays", true),
-                category = Json.Str(d, "category", "all"),
+                mode = Json.Str(d, "mode", Modes.Random),
+                roundsSetting = Json.Int(d, "roundsSetting", 5),
+                bringCount = Json.Int(d, "bringCount", 3),
+                mixCount = Json.Int(d, "mixCount"),
+                broughtTotal = Json.Int(d, "broughtTotal"),
                 topic = Json.Str(d, "topic"),
+                topicBy = Json.Str(d, "topicBy"),
+                topicGenre = Json.Str(d, "topicGenre"),
                 hostId = Json.Str(d, "hostId"),
                 remaining = Json.Num(d, "remaining"),
                 example = Json.Str(d, "example"),
                 allBonus = Json.Bool(d, "allBonus"),
             };
+            var gs = Json.Arr(Json.Get(d, "genres"));
+            if (gs != null) foreach (var o in gs) if (o is string g) v.genres.Add(g);
             var parts = Json.Arr(Json.Get(d, "participants"));
             if (parts != null) foreach (var o in parts) if (o is string s) v.participants.Add(s);
             var ps = Json.Arr(Json.Get(d, "players"));
