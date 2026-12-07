@@ -1,0 +1,44 @@
+# GitHub Pages への公開。
+# Settings → Pages の Source が「GitHub Actions」のときはこのワークフローが公開します。
+# 「Deploy from a branch」のときは GitHub 側が自動で公開するので、ここでは何もしません。
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pages の公開方法を確認
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || echo none)
+          echo "公開方法: $t"
+          echo "type=$t" >> "$GITHUB_OUTPUT"
+      - if: steps.mode.outputs.type == 'workflow'
+        uses: actions/checkout@v4
+      - if: steps.mode.outputs.type == 'workflow'
+        uses: actions/configure-pages@v5
+      - if: steps.mode.outputs.type == 'workflow'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - if: steps.mode.outputs.type == 'workflow'
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - if: steps.mode.outputs.type == 'workflow'
+        run: echo "公開しました → ${{ steps.deployment.outputs.page_url }}"

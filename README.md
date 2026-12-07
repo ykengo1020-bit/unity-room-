@@ -49,7 +49,11 @@
 
 ## GitHub Pages で公開する
 
-Settings → Pages → Source を「Deploy from a branch」、Branch を `main` / `/(root)` にして保存。
+Settings → Pages → Source を「Deploy from a branch」（Branch は `main` / `/(root)`）か「GitHub Actions」にして保存。
+どちらでも、`main` に push すると自動で公開されます（「GitHub Actions」のときは `.github/workflows/pages.yml` が公開します）。
+
+- ブラウザ版：`https://ykengo1020-bit.github.io/unity-room-Isindensin/`
+- Unity 版：`https://ykengo1020-bit.github.io/unity-room-Isindensin/unity/`（Unity のメニュー「以心伝心 → 3. GitHub Pages 用に WebGL ビルド」で作った `unity/` フォルダを push した後）
 
 ## ローカルで試す
 

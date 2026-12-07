@@ -43,6 +43,14 @@ unityroom に投稿して遊べる Unity 版です。シーンにオブジェク
 3. 「WebGLアップロード」で上の 4 ファイルを登録
 4. 公開設定をして完成
 
+## 5. GitHub Pages でも遊ぶ（任意）
+
+メニュー **以心伝心 → 3. GitHub Pages 用に WebGL ビルド** を実行し、GitHub リポジトリ（`unity-room-Isindensin`）のフォルダを選びます。
+リポジトリの `unity/` フォルダにビルドが出力されるので、それを GitHub に push します（GitHub Desktop や、GitHub の「Add file → Upload files」でフォルダごとアップロードでもOK）。
+
+- 遊べる URL：`https://ykengo1020-bit.github.io/unity-room-Isindensin/unity/`
+- GitHub Pages は `.gz` をそのまま配信できないので、このメニューでは「Decompression Fallback：オン」でビルドし、終わったら unityroom 用の設定に戻します。
+
 ## あそびかた
 
 1. ホストが「部屋を作る」→ 表示された **5 文字の部屋コード** を友だちに伝える

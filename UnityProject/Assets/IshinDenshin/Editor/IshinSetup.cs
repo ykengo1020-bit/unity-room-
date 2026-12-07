@@ -68,13 +68,16 @@ namespace IshinDenshin.EditorTools
                 EditorUtility.DisplayDialog("以心伝心", "セットアップが終わりました。\n\n・▶ Play で「ひとりで練習」を試せます\n・メニュー「以心伝心 > 2. unityroom 用に WebGL ビルド」でアップロード用ファイルを作れます", "OK");
         }
 
-        static void ApplyPlayerSettings()
+        static void ApplyPlayerSettings() => ApplyPlayerSettings(false);
+
+        static void ApplyPlayerSettings(bool forGitHubPages)
         {
             PlayerSettings.productName = "以心伝心ゲーム";
             PlayerSettings.runInBackground = true;
             // unityroom の指定：Gzip 圧縮・解凍フォールバックなし・開発ビルドなし
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
-            PlayerSettings.WebGL.decompressionFallback = false;
+            // GitHub Pages は .gz を圧縮ファイルとして配信しないので、ブラウザ側で解凍する（フォールバック）を使う
+            PlayerSettings.WebGL.decompressionFallback = forGitHubPages;
             PlayerSettings.WebGL.dataCaching = true;
             EditorUserBuildSettings.development = false;
         }
@@ -112,6 +115,56 @@ namespace IshinDenshin.EditorTools
             EditorUtility.DisplayDialog("以心伝心",
                 "ビルドが終わりました。\n\n" + Path.GetFullPath(buildFolder) + "\n\nこのフォルダの中の\n" + string.Join("\n", files) + "\nを unityroom の「WebGL アップロード」から登録してください。", "OK");
             EditorUtility.RevealInFinder(buildFolder);
+        }
+    
+        const string RepoPrefKey = "IshinDenshin.RepoFolder";
+
+        [MenuItem("以心伝心/3. GitHub Pages 用に WebGL ビルド", priority = 3)]
+        public static void BuildForGitHubPages()
+        {
+            if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.WebGL, BuildTarget.WebGL))
+            {
+                EditorUtility.DisplayDialog("以心伝心",
+                    "WebGL（Web）のビルドサポートが入っていません。\nUnity Hub → インストール → このバージョンの歯車 → モジュールを加える → 「WebGL Build Support（Web Build Support）」を追加してください。", "OK");
+                return;
+            }
+            // GitHub リポジトリのフォルダ（index.html がある場所）を選んでもらう
+            var repo = EditorPrefs.GetString(RepoPrefKey, "");
+            if (string.IsNullOrEmpty(repo) || !Directory.Exists(repo) ||
+                !EditorUtility.DisplayDialog("以心伝心", "このフォルダの unity/ に出力します:\n" + repo, "OK", "別のフォルダを選ぶ"))
+            {
+                repo = EditorUtility.OpenFolderPanel("GitHub リポジトリのフォルダを選んでください（unity-room-Isindensin）", repo, "");
+                if (string.IsNullOrEmpty(repo)) return;
+                EditorPrefs.SetString(RepoPrefKey, repo);
+            }
+            var outDir = Path.Combine(repo, "unity");
+
+            Setup(false);
+            if (!File.Exists(ScenePath)) Setup(true);
+            ApplyPlayerSettings(true);
+            try
+            {
+                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { ScenePath },
+                    locationPathName = outDir,
+                    target = BuildTarget.WebGL,
+                    options = BuildOptions.None,
+                });
+                if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                {
+                    EditorUtility.DisplayDialog("以心伝心", "ビルドに失敗しました。Console のエラーを確認してください。", "OK");
+                    return;
+                }
+            }
+            finally
+            {
+                ApplyPlayerSettings(false);   // unityroom 用の設定に戻す
+            }
+            Debug.Log("[以心伝心] GitHub Pages 用ビルド完了: " + outDir);
+            EditorUtility.DisplayDialog("以心伝心",
+                "ビルドが終わりました。\n\n" + outDir + "\n\nこの unity フォルダを GitHub に push（または GitHub の Add file → Upload files でフォルダごとアップロード）すると、\nhttps://ykengo1020-bit.github.io/unity-room-Isindensin/unity/\nで遊べるようになります。", "OK");
+            EditorUtility.RevealInFinder(outDir);
         }
     }
 }
