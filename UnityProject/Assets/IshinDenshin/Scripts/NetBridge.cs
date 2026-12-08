@@ -34,14 +34,31 @@ namespace IshinDenshin
         public static bool NativeTextInput => true;
         public static void ShowInput(string title, string value, int maxLen, string placeholder)
         {
-            WebGLInput.captureAllKeyboardInput = false;   // HTML の入力欄に文字（日本語）を打てるようにする
+            SetCaptureKeyboard(false);   // HTML の入力欄に文字（日本語）を打てるようにする
             IshinNet_ShowInput(title, value ?? "", maxLen, placeholder ?? "");
         }
         public static string PollInput()
         {
             var r = IshinNet_PollInput();
-            if (r != null) WebGLInput.captureAllKeyboardInput = true;
+            if (r != null) SetCaptureKeyboard(true);
             return r;
+        }
+        // UnityEngine.WebGLInput は Unity のバージョンによって参照できないことがあるため、リフレクションで安全に呼ぶ。
+        // （入力欄側でも JS でキーを Unity に渡さないようにしているので、見つからなくても動く）
+        static void SetCaptureKeyboard(bool on)
+        {
+            try
+            {
+                foreach (var asm in System.AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    var t = asm.GetType("UnityEngine.WebGLInput");
+                    if (t == null) continue;
+                    var p = t.GetProperty("captureAllKeyboardInput", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (p != null) p.SetValue(null, on, null);
+                    return;
+                }
+            }
+            catch (System.Exception) { }
         }
         public static void CopyText(string t) => IshinNet_CopyText(t);
         public static string GetParam(string name) => IshinNet_GetParam(name);
