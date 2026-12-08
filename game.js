@@ -118,9 +118,18 @@ function hostCreate(name, code) {
   });
 }
 
+const LIM = { roundsMin: 1, roundsMax: 30, timeMin: 10, timeMax: 180, bringMin: 1, bringMax: 10, mixMin: 0, mixMax: 20, topicLen: 40, noteMax: 200 };
+const MODES = {
+  random: { icon: '🎲', name: 'ランダム', desc: '誰もお題を知らない。ジャンルの山札から自動で出題' },
+  host:   { icon: '✍️', name: 'ホストが出す', desc: 'ホストが毎回お題を書いたり選んだりする' },
+  bring:  { icon: '🎁', name: '持ち寄り', desc: 'みんなでお題を出し合い、全部まぜてランダムに出題' },
+};
+
 function newGame(hostName) {
   return {
-    phase: 'lobby', round: 0, totalRounds: 5, timeLimit: 60, hostPlays: true, category: 'all',
+    phase: 'lobby', round: 0, totalRounds: 5, timeLimit: 60, hostPlays: true,
+    mode: 'random', genres: [], roundsSetting: 5, bringCount: 3, mixCount: 0,
+    brought: {}, deck: [], topicBy: '', topicGenre: '',
     topic: '', example: '', endsAt: 0, participants: [],
     answers: {}, draftJudge: {}, judgments: {}, roundPoints: {}, allBonus: false, history: [],
     hostId: clientId,
@@ -171,6 +180,7 @@ function hostOnData(conn, d) {
   const c = conns.get(cid);
   if (c && c.conn === conn) c.last = Date.now();
   if (d.t === 'answer') hostReceiveAnswer(cid, d.answer);
+  else if (d.t === 'topics') hostReceiveTopics(cid, d.list);
   else if (d.t === 'leave') { conn.leaving = true; hostOnClose(conn); try { conn.close(); } catch (e) {} }
 }
 
@@ -191,6 +201,7 @@ function hostOnClose(conn) {
     toast(p.name + ' さんの接続が切れました');
   }
   if (G.phase === 'answer') hostCheckAllAnswered();
+  if (G.phase === 'collect') hostCheckAllBrought();
   hostBroadcast();
 }
 
@@ -209,16 +220,24 @@ function safeSend(conn, msg) {
   try { if (conn && conn.open) conn.send(msg); } catch (e) { console.warn('send failed', e); }
 }
 
+function broughtTotal() { return Object.values(G.brought).reduce((n, l) => n + l.length, 0); }
+
 function publicState() {
-  const showAnswers = G.phase === 'reveal' || G.phase === 'result';
+  const open = G.phase === 'reveal' || G.phase === 'result';
   const s = {
-    phase: G.phase, round: G.round, totalRounds: G.totalRounds, timeLimit: G.timeLimit,
-    hostPlays: G.hostPlays, category: G.category, topic: G.topic, hostId: G.hostId,
+    phase: G.phase, round: G.round, timeLimit: G.timeLimit,
+    totalRounds: G.phase === 'lobby' ? G.roundsSetting : G.totalRounds,
+    hostPlays: G.hostPlays, mode: G.mode, genres: G.genres.slice(), roundsSetting: G.roundsSetting,
+    bringCount: G.bringCount, mixCount: G.mixCount, broughtTotal: broughtTotal(),
+    topic: (G.phase === 'lobby' || G.phase === 'collect') ? '' : G.topic, hostId: G.hostId,
     remaining: G.phase === 'answer' ? Math.max(0, G.endsAt - Date.now()) : 0,
     participants: G.participants.slice(),
-    players: G.players.map(p => ({ id: p.id, name: p.name, score: p.score, connected: p.connected, isHost: p.isHost, submitted: !!G.answers[p.id] })),
+    players: G.players.map(p => ({
+      id: p.id, name: p.name, score: p.score, connected: p.connected, isHost: p.isHost,
+      submitted: G.phase === 'collect' ? !!G.brought[p.id] : !!G.answers[p.id],
+    })),
   };
-  if (showAnswers) { s.answers = G.answers; s.example = G.example; }
+  if (open) { s.answers = G.answers; s.example = G.example; s.topicBy = G.topicBy; s.topicGenre = G.topicGenre; }   // 誰のお題かも公開まで秘密
   if (G.phase === 'result') { s.judgments = G.judgments; s.roundPoints = G.roundPoints; s.allBonus = G.allBonus; }
   if (G.phase === 'final') s.history = G.history;
   return s;
@@ -234,23 +253,106 @@ function hostBroadcast() {
 function connectedPlayers() { return G.players.filter(p => p.connected); }
 
 // --- 進行 ---
+const rnd = n => Math.floor(Math.random() * n);
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function cleanTopic(t, max) { return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, max || LIM.topicLen); }
+function genreList() { const T = window.TOPICS || {}; const g = G.genres.filter(c => T[c]); return g.length ? g : Object.keys(T); }
+function genreItems(count, used) {
+  const T = window.TOPICS || {};
+  const cats = genreList();
+  const pool = [];
+  for (const c of cats) for (const t of T[c]) if (!used.has(t)) pool.push({ topic: t, genre: c, byId: '', byName: '' });
+  shuffle(pool);
+  const res = pool.slice(0, count);
+  const all = [];
+  for (const c of cats) for (const t of T[c]) all.push({ topic: t, genre: c, byId: '', byName: '' });
+  if (!all.length) all.push({ topic: '好きな飲み物は？', genre: '食べ物', byId: '', byName: '' });
+  while (res.length < count) res.push({ ...all[rnd(all.length)] });   // 足りないときは重複を許す
+  for (const r of res) used.add(r.topic);
+  return res;
+}
+function resetRound() {
+  G.participants = []; G.answers = {}; G.draftJudge = {}; G.judgments = {}; G.roundPoints = {}; G.allBonus = false;
+}
+
 function hostStartGame() {
   if (connectedPlayers().length < 2) { toast('2人以上そろうと開始できます'); return; }
   G.players.forEach(p => p.score = 0);
   G.players = G.players.filter(p => p.connected);
-  G.history = []; G.round = 1;
-  hostGoTopic();
+  G.history = []; G.brought = {}; G.deck = []; G.round = 0;
+  resetRound(); clearTimeout(revealTimer);
+  if (G.mode === 'bring') {
+    G.phase = 'collect'; G.totalRounds = G.roundsSetting;
+    hostBroadcast(); return;
+  }
+  G.totalRounds = Math.max(1, G.roundsSetting);
+  G.round = 1;
+  if (G.mode === 'random') { G.deck = genreItems(G.totalRounds, new Set()); hostBeginDeckRound(); }
+  else hostGoTopic();
 }
+
+// --- 持ち寄り ---
+function hostReceiveTopics(pid, list) {
+  if (G.phase !== 'collect' || !G.players.some(p => p.id === pid)) return;
+  const clean = [...new Set((Array.isArray(list) ? list : []).map(t => cleanTopic(t)).filter(Boolean))].slice(0, G.bringCount);
+  if (!clean.length) return;
+  G.brought[pid] = clean;
+  hostBroadcast();
+  hostCheckAllBrought();
+}
+function hostCheckAllBrought() {
+  if (G.phase !== 'collect') return;
+  if (connectedPlayers().every(p => G.brought[p.id])) { toast('全員のお題がそろいました！'); hostCloseCollect(); }
+}
+function hostCloseCollect() {
+  if (G.phase !== 'collect') return;
+  const items = [], used = new Set();
+  for (const [pid, list] of Object.entries(G.brought)) {
+    const p = G.players.find(x => x.id === pid);
+    for (const t of list) if (!used.has(t)) { used.add(t); items.push({ topic: t, genre: '', byId: pid, byName: p ? p.name : '?' }); }
+  }
+  items.push(...genreItems(G.mixCount, used));
+  shuffle(items);
+  let rounds = G.roundsSetting === 0 ? items.length : G.roundsSetting;
+  if (rounds <= 0) rounds = 3;
+  while (items.length > rounds) {                       // 多すぎる分は、ジャンルのお題から先に外す
+    let i = -1;
+    for (let k = items.length - 1; k >= 0; k--) if (!items[k].byId) { i = k; break; }
+    items.splice(i >= 0 ? i : items.length - 1, 1);
+  }
+  if (items.length < rounds) {
+    for (const x of items) used.add(x.topic);
+    items.push(...genreItems(rounds - items.length, used));
+    shuffle(items);
+  }
+  G.deck = items; G.totalRounds = items.length; G.round = 1;
+  hostBeginDeckRound();
+}
+function hostBeginDeckRound() {
+  const it = G.deck[Math.min(G.round - 1, G.deck.length - 1)];
+  G.topic = it.topic; G.topicBy = it.byName || ''; G.topicGenre = it.genre || ''; G.example = '';
+  hostStartAnswering();
+}
+
+// --- ホストが出す ---
 function hostGoTopic() {
-  G.phase = 'topic'; G.topic = randomTopic(G.category); G.example = '';
-  G.participants = []; G.answers = {}; G.draftJudge = {}; G.judgments = {}; G.roundPoints = {}; G.allBonus = false;
+  G.phase = 'topic'; G.topic = randomTopic(); G.example = ''; G.topicBy = ''; G.topicGenre = '';
+  resetRound();
   hostBroadcast();
 }
 function hostStartRound(topic, example) {
+  if (G.phase !== 'topic') return;
+  const t = cleanTopic(topic);
+  if (t) G.topic = t;
+  G.topicBy = ''; G.topicGenre = '';
+  G.example = cleanTopic(example, 30);
+  hostStartAnswering();
+}
+function hostStartAnswering() {
   const parts = connectedPlayers().filter(p => !p.isHost || G.hostPlays).map(p => p.id);
   if (parts.length === 0) { toast('回答する人がいません'); return; }
-  G.topic = topic; G.example = example || '';
-  G.participants = parts; G.answers = {}; G.draftJudge = {}; G.judgments = {}; G.roundPoints = {}; G.allBonus = false;
+  resetRound();
+  G.participants = parts;
   G.endsAt = Date.now() + G.timeLimit * 1000;
   G.phase = 'answer';
   clearTimeout(revealTimer);
@@ -300,7 +402,7 @@ function hostReveal() {
   clearTimeout(revealTimer);
   for (const id of G.participants) if (!G.answers[id]) G.answers[id] = { type: 'none' };
   G.phase = 'reveal'; G.draftJudge = {};
-  // 無回答は自動で不正解にしておく（ホストが変更可能）
+  // 無回答は自動で失敗にしておく（ホストが変更可能）
   for (const id of G.participants) if (G.answers[id].type === 'none') G.draftJudge[id] = false;
   hostBroadcast();
 }
@@ -312,7 +414,7 @@ function hostJudge(pid, val) {
 function hostConfirm() {
   if (G.phase !== 'reveal') return;
   const ids = G.participants;
-  if (!ids.every(id => typeof G.draftJudge[id] === 'boolean')) { toast('全員の判定を付けてください'); return; }
+  if (!ids.every(id => typeof G.draftJudge[id] === 'boolean')) { toast('全員に「成功」か「失敗」を付けてください'); return; }
   const all = ids.length >= 2 && ids.every(id => G.draftJudge[id] === true);
   G.judgments = {}; G.roundPoints = {};
   for (const id of ids) {
@@ -323,7 +425,7 @@ function hostConfirm() {
   }
   G.allBonus = all;
   G.history.push({
-    round: G.round, topic: G.topic, example: G.example, allBonus: all,
+    round: G.round, topic: G.topic, example: G.example, allBonus: all, topicBy: G.topicBy, topicGenre: G.topicGenre,
     entries: ids.map(id => { const p = G.players.find(x => x.id === id); return { id, name: p ? p.name : '?', answer: G.answers[id], correct: G.judgments[id] }; }),
   });
   G.phase = 'result';
@@ -333,31 +435,30 @@ function hostNext() {
   if (G.phase !== 'result') return;
   if (G.round >= G.totalRounds) { G.phase = 'final'; hostBroadcast(); return; }
   G.round++;
-  hostGoTopic();
+  if (G.mode === 'host') hostGoTopic();
+  else hostBeginDeckRound();
 }
 function hostRematch() {
-  G.players = G.players.filter(p => p.connected);
-  if (G.players.length < 2) { toast('2人以上そろうと開始できます'); return; }
-  G.players.forEach(p => p.score = 0);
-  G.history = []; G.round = 1;
-  hostGoTopic();
+  if (G.phase !== 'final') return;
+  hostStartGame();
 }
 function hostToLobby() {
   G.players = G.players.filter(p => p.connected);
   G.players.forEach(p => p.score = 0);
-  G.history = []; G.round = 0; G.phase = 'lobby'; G.participants = []; G.answers = {};
+  G.history = []; G.brought = {}; G.deck = []; G.round = 0; G.phase = 'lobby';
+  resetRound(); clearTimeout(revealTimer);
   hostBroadcast();
 }
 
-function randomTopic(cat, avoid) {
+function randomTopic(avoid) {
   const T = window.TOPICS || {};
-  let list = cat && cat !== 'all' && T[cat] ? T[cat] : Object.values(T).flat();
+  let list = genreList().flatMap(c => T[c] || []);
   if (!list.length) list = ['好きな飲み物は？'];
   const used = new Set((G && G.history || []).map(h => h.topic));
   let pool = list.filter(t => !used.has(t) && t !== avoid);
   if (!pool.length) pool = list.filter(t => t !== avoid);
   if (!pool.length) pool = list;
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pool[rnd(pool.length)];
 }
 
 // ============================================================
@@ -446,6 +547,7 @@ function render() {
   $('#tb-me').textContent = (me ? me.name : myName) + (isHost ? '（ホスト）' : '');
   switch (view.phase) {
     case 'lobby': show('s-lobby'); renderLobby(); break;
+    case 'collect': show('s-collect'); renderCollect(); break;
     case 'topic': show('s-topic'); renderTopic(); break;
     case 'answer': show('s-answer'); renderAnswer(); break;
     case 'reveal': show('s-reveal'); renderReveal(); break;
@@ -480,8 +582,14 @@ function renderScores(ul, gains) {
   }
 }
 
+function roundsLabel(v, mode) { return v === 0 && mode === 'bring' ? 'ぜんぶ' : v + '回'; }
+function genresLabel(g) { return g && g.length ? g.join('・') : 'すべてのジャンル'; }
 function rulesText() {
-  return view.totalRounds + 'ラウンド・制限時間' + view.timeLimit + '秒・' + (view.category === 'all' ? 'すべてのお題' : view.category) + (view.hostPlays ? '・ホストも回答' : '・ホストは判定のみ');
+  const m = MODES[view.mode] || MODES.random;
+  let t = m.icon + m.name + '・' + (view.mode === 'bring' && view.roundsSetting === 0 ? 'お題ぜんぶ' : view.totalRounds + 'ラウンド') + '・' + view.timeLimit + '秒・' + genresLabel(view.genres);
+  if (view.mode === 'bring') t += '・ひとり' + view.bringCount + '個持ち寄り' + (view.mixCount ? '＋ジャンルのお題' + view.mixCount + '個' : '');
+  t += view.hostPlays ? '・ホストも回答' : '・ホストは判定のみ';
+  return t;
 }
 
 // --- 待機室 ---
@@ -493,9 +601,9 @@ function renderLobby() {
   $('#lobby-wait').classList.toggle('hidden', isHost);
   $('#lobby-rules').textContent = 'ルール：' + rulesText();
   if (isHost) {
-    $('#set-rounds').value = String(G.totalRounds);
-    $('#set-time').value = String(G.timeLimit);
-    $('#set-cat').value = G.category;
+    renderModes();
+    renderGenreChips($('#genre-chips'));
+    syncDials();
     $('#set-hostplays').checked = G.hostPlays;
     const enough = view.players.filter(p => p.connected).length >= 2;
     $('#btn-start').disabled = !enough;
@@ -503,14 +611,234 @@ function renderLobby() {
   }
 }
 
-// --- お題選び ---
+function renderModes() {
+  const box = $('#mode-list'); box.innerHTML = '';
+  for (const [k, m] of Object.entries(MODES)) {
+    const b = el('button', 'mode' + (G.mode === k ? ' on' : ''));
+    b.appendChild(el('span', 'ic', m.icon));
+    const d = el('span'); d.appendChild(el('b', null, m.name)); d.appendChild(el('small', null, m.desc));
+    b.appendChild(d);
+    b.onclick = () => hostSetMode(k);
+    box.appendChild(b);
+  }
+}
+function renderGenreChips(box) {
+  box.innerHTML = '';
+  for (const c of Object.keys(window.TOPICS || {})) {
+    const b = el('button', 'genre' + (G.genres.includes(c) ? ' on' : ''), c);
+    b.onclick = () => hostToggleGenre(c);
+    box.appendChild(b);
+  }
+}
+function hostSetMode(m) {
+  if (G.phase !== 'lobby' || !MODES[m]) return;
+  G.mode = m;
+  if (m !== 'bring' && G.roundsSetting === 0) G.roundsSetting = 5;
+  hostBroadcast();
+}
+function hostToggleGenre(c) {
+  if (G.phase !== 'lobby' && G.phase !== 'topic') return;
+  const i = G.genres.indexOf(c);
+  if (i >= 0) G.genres.splice(i, 1); else G.genres.push(c);
+  if (G.phase === 'topic') G.topic = randomTopic(G.topic);
+  hostBroadcast();
+}
+
+// --- ダイヤル ---
+const dials = {};
+function moodTime(v) { return v <= 20 ? '⚡ ひらめき勝負' : v <= 45 ? '🏃 さくっと' : v <= 90 ? '☕ ふつう' : v <= 135 ? '🤔 じっくり' : '🌿 ゆったり'; }
+function moodRounds(v, mode) { return v === 0 && mode === 'bring' ? '🎁 お題ぜんぶ！' : v <= 3 ? '⚡ ちょっとだけ' : v <= 7 ? '☕ ほどよく' : v <= 15 ? '🔥 がっつり' : '🏆 とことん'; }
+function moodBring(v) { return v <= 1 ? '🎯 ひとつだけ' : v <= 3 ? '☕ ほどよく' : v <= 6 ? '🔥 たっぷり' : '🎪 お祭り'; }
+function moodMix(v) { return v === 0 ? '持ち寄りだけ' : v <= 3 ? '🍀 ちょっと追加' : v <= 8 ? '🎲 まぜまぜ' : '🌈 おまかせ多め'; }
+
+function makeDial(o) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const box = el('div', 'dial');
+  box.appendChild(el('div', 'd-title', o.title));
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 120');
+  const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
+  const C = 60, R = 46, A0 = 135, SW = 270;
+  const pt = deg => [C + R * Math.cos(deg * Math.PI / 180), C + R * Math.sin(deg * Math.PI / 180)];
+  const arc = (from, to) => { const [x1, y1] = pt(from), [x2, y2] = pt(to); return 'M' + x1 + ' ' + y1 + ' A' + R + ' ' + R + ' 0 ' + ((to - from) > 180 ? 1 : 0) + ' 1 ' + x2 + ' ' + y2; };
+  mk('path', { class: 'd-track', d: arc(A0, A0 + SW) });
+  const val = mk('path', { class: 'd-val', d: '' });
+  const knob = mk('circle', { class: 'd-knob', r: 8 });
+  const num = mk('text', { class: 'd-num', x: C, y: C + 8 });
+  const unit = mk('text', { class: 'd-unit', x: C, y: C + 26 });
+  box.appendChild(svg);
+  const mood = el('div', 'd-mood'); box.appendChild(mood);
+  const btns = el('div', 'd-btns');
+  const minus = el('button', null, '−'), plus = el('button', null, '＋');
+  btns.append(minus, plus); box.appendChild(btns);
+
+  const d = { el: box, min: o.min, max: o.max, v: o.min };
+  const snap = x => clamp(Math.round(x / o.step) * o.step, d.min, d.max);
+  d.draw = () => {
+    const f = d.max > d.min ? (d.v - d.min) / (d.max - d.min) : 0;
+    const ang = A0 + SW * f;
+    val.setAttribute('d', f > 0.002 ? arc(A0, ang) : '');
+    const [kx, ky] = pt(ang); knob.setAttribute('cx', kx); knob.setAttribute('cy', ky);
+    num.textContent = o.format ? o.format(d.v) : String(d.v);
+    num.style.fontSize = /^\d+$/.test(num.textContent) ? '' : '22px';
+    unit.textContent = o.unit || '';
+    mood.textContent = o.mood ? o.mood(d.v) : '';
+  };
+  d.set = v => { d.v = snap(v); d.draw(); };
+  d.setRange = (mn, mx) => { d.min = mn; d.max = mx; d.v = snap(d.v); d.draw(); };
+  const change = v => { const nv = snap(v); if (nv !== d.v) { d.v = nv; d.draw(); o.onChange(nv); } };
+  minus.onclick = () => change(d.v - o.step);
+  plus.onclick = () => change(d.v + o.step);
+  let drag = false;
+  const fromEvent = e => {
+    const r = svg.getBoundingClientRect();
+    const x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+    let deg = Math.atan2(y, x) * 180 / Math.PI; if (deg < 0) deg += 360;
+    let rel = (deg - A0 + 360) % 360;
+    if (rel > SW) rel = rel > SW + (360 - SW) / 2 ? 0 : SW;       // 下の隙間は近いほうの端へ
+    change(d.min + (d.max - d.min) * rel / SW);
+  };
+  svg.addEventListener('pointerdown', e => { drag = true; try { svg.setPointerCapture(e.pointerId); } catch (_) {} fromEvent(e); e.preventDefault(); });
+  svg.addEventListener('pointermove', e => { if (drag) fromEvent(e); });
+  const up = () => { drag = false; };
+  svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  d.draw();
+  return d;
+}
+
+function initDials() {
+  const box = $('#dials');
+  dials.rounds = makeDial({ title: 'ラウンド数', unit: 'ラウンド', min: LIM.roundsMin, max: LIM.roundsMax, step: 1,
+    format: v => (v === 0 && G && G.mode === 'bring') ? '全部' : String(v), mood: v => moodRounds(v, G && G.mode),
+    onChange: v => { if (G && G.phase === 'lobby') { G.roundsSetting = v; hostBroadcast(); } } });
+  dials.time = makeDial({ title: '制限時間', unit: '秒', min: LIM.timeMin, max: LIM.timeMax, step: 5, mood: moodTime,
+    onChange: v => { if (G && G.phase === 'lobby') { G.timeLimit = v; hostBroadcast(); } } });
+  dials.bring = makeDial({ title: '持ち寄る数（1人）', unit: '個', min: LIM.bringMin, max: LIM.bringMax, step: 1, mood: moodBring,
+    onChange: v => { if (G && G.phase === 'lobby') { G.bringCount = v; hostBroadcast(); } } });
+  dials.mix = makeDial({ title: 'ジャンルのお題を混ぜる', unit: '個', min: LIM.mixMin, max: LIM.mixMax, step: 1, mood: moodMix,
+    onChange: v => { if (G && G.phase === 'lobby') { G.mixCount = v; hostBroadcast(); } } });
+  for (const k of ['rounds', 'time', 'bring', 'mix']) box.appendChild(dials[k].el);
+}
+function syncDials() {
+  const bring = G.mode === 'bring';
+  dials.rounds.setRange(bring ? 0 : LIM.roundsMin, LIM.roundsMax); dials.rounds.set(G.roundsSetting);
+  dials.time.set(G.timeLimit);
+  dials.bring.set(G.bringCount); dials.mix.set(G.mixCount);
+  dials.bring.el.classList.toggle('hidden', !bring);
+  dials.mix.el.classList.toggle('hidden', !bring);
+}
+
+// --- お題ノート（このブラウザに保存） ---
+const NOTE_KEY = 'ishin_note_v1';
+function noteLoad() {
+  try { const a = JSON.parse(store.getL(NOTE_KEY) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x).slice(0, LIM.noteMax) : []; } catch (e) { return []; }
+}
+function noteSave(a) { store.setL(NOTE_KEY, JSON.stringify(a.slice(0, LIM.noteMax))); updateNoteCount(); }
+function noteAdd(t) {
+  t = cleanTopic(t); if (!t) return false;
+  const a = noteLoad();
+  if (a.includes(t)) return false;
+  if (a.length >= LIM.noteMax) { toast('ノートがいっぱいです（' + LIM.noteMax + '個まで）'); return false; }
+  a.unshift(t); noteSave(a); return true;
+}
+function updateNoteCount() { const n = noteLoad().length; $('#note-count').textContent = n ? '（' + n + '個）' : ''; }
+let noteEditing = -1;
+function renderNote() {
+  const a = noteLoad();
+  const ul = $('#note-list'); ul.innerHTML = '';
+  $('#note-empty').classList.toggle('hidden', a.length > 0);
+  a.forEach((t, i) => {
+    const li = el('li');
+    if (i === noteEditing) {
+      const inp = el('input'); inp.value = t; inp.maxLength = LIM.topicLen;
+      const ok = el('button', null, '保存');
+      const done = () => {
+        const nt = cleanTopic(inp.value);
+        if (nt && (nt === t || !a.includes(nt))) { a[i] = nt; noteSave(a); }
+        else if (nt) toast('同じお題がすでにあります');
+        noteEditing = -1; renderNote();
+      };
+      ok.onclick = done; inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) done(); };
+      li.append(inp, ok);
+      setTimeout(() => inp.focus(), 0);
+    } else {
+      li.appendChild(el('span', 't', t));
+      const ed = el('button', null, '✏️'); ed.title = '編集'; ed.onclick = () => { noteEditing = i; renderNote(); };
+      const del = el('button', null, '🗑️'); del.title = '削除'; del.onclick = () => { a.splice(i, 1); noteSave(a); renderNote(); };
+      li.append(ed, del);
+    }
+    ul.appendChild(li);
+  });
+}
+function openNote() { $('#topbar').classList.add('hidden'); show('s-note'); noteEditing = -1; renderNote(); }
+
+// ノートから選ぶ小窓。max=1 なら1つ選んだらすぐ決定
+function openPicker(title, max, onPick) {
+  const a = noteLoad();
+  const sel = new Set();
+  $('#picker-title').textContent = title;
+  $('#picker-empty').classList.toggle('hidden', a.length > 0);
+  const ul = $('#picker-list'); ul.innerHTML = '';
+  const refresh = () => $$('li', ul).forEach((li, i) => { li.classList.toggle('on', sel.has(a[i])); li.classList.toggle('dis', !sel.has(a[i]) && sel.size >= max); li.firstChild.textContent = sel.has(a[i]) ? '☑' : '☐'; });
+  a.forEach(t => {
+    const li = el('li'); li.appendChild(el('span', null, '☐')); li.appendChild(el('span', null, t));
+    li.onclick = () => {
+      if (max === 1) { close(); onPick([t]); return; }
+      if (sel.has(t)) sel.delete(t); else if (sel.size < max) sel.add(t);
+      refresh();
+    };
+    ul.appendChild(li);
+  });
+  const close = () => $('#picker').classList.add('hidden');
+  $('#picker-ok').classList.toggle('hidden', max === 1);
+  $('#picker-ok').onclick = () => { close(); onPick([...sel]); };
+  $('#picker-cancel').onclick = close;
+  $('#picker').classList.remove('hidden');
+}
+
+// --- お題を持ち寄る ---
+let collectKey = null;
+function renderCollect() {
+  const key = roomCode + ':' + view.bringCount;
+  const box = $('#collect-inputs');
+  if (key !== collectKey) {
+    collectKey = key; box.innerHTML = '';
+    for (let i = 0; i < view.bringCount; i++) {
+      const inp = el('input'); inp.maxLength = LIM.topicLen; inp.placeholder = (i + 1) + '個目のお題（例：好きな給食は？）';
+      inp.addEventListener('input', updateCollectBtn);
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { const n = inp.nextElementSibling; if (n) n.focus(); else submitTopics(); } });
+      box.appendChild(inp);
+    }
+  }
+  const me = playerById(clientId);
+  const sent = !!(me && me.submitted);
+  $('#collect-desc').textContent = 'ひとり最大' + view.bringCount + '個まで。みんなのお題は全部まぜて、ランダムに出題されます。誰のお題かは公開まで秘密！' +
+    (view.mixCount ? '（ジャンルのお題も' + view.mixCount + '個まざります）' : '');
+  $('#collect-sent').classList.toggle('hidden', !sent);
+  $('#btn-collect-send').textContent = sent ? '出し直す' : 'これで出す';
+  $('#collect-total').textContent = '（集まったお題 ' + view.broughtTotal + '個）';
+  const ul = $('#collect-status'); ul.innerHTML = '';
+  for (const p of view.players) ul.appendChild(el('li', p.submitted ? 'done' : (!p.connected ? 'off' : ''), (p.submitted ? '✅ ' : '✏️ ') + p.name));
+  $('#collect-host').classList.toggle('hidden', !isHost);
+  updateCollectBtn();
+}
+function collectValues() { return $$('#collect-inputs input').map(i => cleanTopic(i.value)).filter(Boolean); }
+function updateCollectBtn() { $('#btn-collect-send').disabled = collectValues().length === 0; }
+function submitTopics() {
+  const list = [...new Set(collectValues())];
+  if (!list.length) { toast('お題を1つ以上書いてください'); return; }
+  if ($('#collect-save').checked) { let n = 0; for (const t of list) if (noteAdd(t)) n++; if (n) toast('ノートに' + n + '個保存しました'); }
+  if (isHost) hostReceiveTopics(clientId, list); else safeSend(hostConn, { t: 'topics', list });
+}
+
+// --- お題選び（ホストが出すモード） ---
 function renderTopic() {
   $('#topic-round').textContent = 'ラウンド ' + view.round + ' / ' + view.totalRounds;
   $('#topic-host').classList.toggle('hidden', !isHost);
   $('#topic-wait').classList.toggle('hidden', isHost);
   if (isHost) {
     $('#topic-text').textContent = G.topic;
-    $('#topic-cat').value = G.category;
+    renderGenreChips($('#topic-genres'));
     if (topicKey !== view.round) { topicKey = view.round; $('#in-topic').value = ''; $('#in-example').value = ''; }
   }
   renderScores($('#topic-scores'));
@@ -636,14 +964,19 @@ function answerCard(id, answer, opts = {}) {
   if (opts.points != null) card.appendChild(el('div', 'pts' + (opts.points > 0 ? ' plus' : ''), opts.points > 0 ? '+' + opts.points + '点' : '0点'));
   if (opts.judge) {
     const j = el('div', 'judge');
-    const ok = el('button', 'ok' + (opts.judge.value === true ? ' on' : ''), '⭕ 正解');
-    const ng = el('button', 'ng' + (opts.judge.value === false ? ' on' : ''), '❌ 不正解');
+    const ok = el('button', 'ok' + (opts.judge.value === true ? ' on' : ''), '⭕ 成功');
+    const ng = el('button', 'ng' + (opts.judge.value === false ? ' on' : ''), '❌ 失敗');
     ok.onclick = () => hostJudge(id, true);
     ng.onclick = () => hostJudge(id, false);
     j.append(ok, ng);
     card.appendChild(j);
   }
   return card;
+}
+
+function setOrigin(e) {
+  const t = view.topicBy ? '📝 ' + view.topicBy + ' さんが持ち寄ったお題' : view.topicGenre ? '🎲 ジャンル：' + view.topicGenre : '';
+  e.textContent = t; e.classList.toggle('hidden', !t);
 }
 
 // --- 公開・判定 ---
@@ -653,7 +986,8 @@ function renderReveal() {
   $('#rev-topic').textContent = view.topic;
   const ex = $('#rev-example');
   ex.classList.toggle('hidden', !view.example);
-  ex.textContent = '正解例：' + (view.example || '');
+  ex.textContent = '例：' + (view.example || '');
+  setOrigin($('#rev-origin'));
   const box = $('#rev-answers'); box.innerHTML = '';
   for (const id of view.participants) {
     box.appendChild(answerCard(id, view.answers[id], isHost ? { judge: { value: G.draftJudge[id] } } : {}));
@@ -670,7 +1004,8 @@ function renderResult() {
   $('#res-bonus').classList.toggle('hidden', !view.allBonus);
   const ex = $('#res-example');
   ex.classList.toggle('hidden', !view.example);
-  ex.textContent = '正解例：' + (view.example || '');
+  ex.textContent = '例：' + (view.example || '');
+  setOrigin($('#res-origin'));
   const box = $('#res-answers'); box.innerHTML = '';
   for (const id of view.participants) {
     box.appendChild(answerCard(id, view.answers[id], { correct: view.judgments[id], points: view.roundPoints[id] }));
@@ -705,9 +1040,9 @@ function renderFinal() {
   }
   $('#fin-best-card').classList.toggle('hidden', !best);
   if (best) {
-    $('#fin-best-topic').textContent = 'ラウンド' + best.round + '「' + best.topic + '」';
+    $('#fin-best-topic').textContent = 'ラウンド' + best.round + '「' + best.topic + '」' + (best.topicBy ? '（' + best.topicBy + ' さんのお題）' : '');
     const ok = best.entries.filter(e => e.correct).length;
-    $('#fin-best-rate').textContent = best.entries.length + '人中 ' + ok + '人が正解' + (best.allBonus ? '（全員正解！）' : '');
+    $('#fin-best-rate').textContent = best.entries.length + '人中 ' + ok + '人が成功' + (best.allBonus ? '（全員成功！）' : '');
     const box = $('#fin-best-answers'); box.innerHTML = '';
     for (const e of best.entries) box.appendChild(answerCard(e.id, e.answer, { correct: e.correct, name: e.name }));
   }
@@ -864,7 +1199,7 @@ function resetConnection() {
   try { hostConn && hostConn.close(); } catch (e) {}
   try { peer && peer.destroy(); } catch (e) {}
   peer = null; hostConn = null; view = null; G = null; isHost = false;
-  answerKey = null; topicKey = null;
+  answerKey = null; topicKey = null; collectKey = null;
 }
 function goHome() {
   resetConnection();
@@ -914,24 +1249,45 @@ function bindUI() {
   };
 
   // 待機室の設定（ホスト）
-  const cats = Object.keys(window.TOPICS || {});
-  for (const sel of [$('#set-cat'), $('#topic-cat')]) {
-    sel.appendChild(new Option('すべて', 'all'));
-    for (const c of cats) sel.appendChild(new Option(c, c));
-  }
-  $('#set-rounds').onchange = e => { G.totalRounds = +e.target.value; hostBroadcast(); };
-  $('#set-time').onchange = e => { G.timeLimit = +e.target.value; hostBroadcast(); };
-  $('#set-cat').onchange = e => { G.category = e.target.value; hostBroadcast(); };
-  $('#set-hostplays').onchange = e => { G.hostPlays = e.target.checked; hostBroadcast(); };
+  initDials();
+  $('#set-hostplays').onchange = e => { if (G && G.phase === 'lobby') { G.hostPlays = e.target.checked; hostBroadcast(); } };
   $('#btn-start').onclick = () => hostStartGame();
 
+  // お題を持ち寄る
+  $('#btn-collect-send').onclick = submitTopics;
+  $('#btn-collect-note').onclick = () => {
+    const inputs = $$('#collect-inputs input');
+    const empty = inputs.filter(i => !i.value.trim());
+    if (!empty.length) { toast('空いている欄がありません'); return; }
+    openPicker('ノートから選ぶ（あと' + empty.length + '個まで）', empty.length, picked => {
+      picked.forEach((t, k) => { if (empty[k]) empty[k].value = t; });
+      updateCollectBtn();
+    });
+  };
+  $('#btn-collect-close').onclick = () => modal('まだ出していない人がいても、ここで締め切って始めますか？', [
+    { label: 'もどる' }, { label: '始める', primary: true, onClick: hostCloseCollect },
+  ]);
+
   // お題選び（ホスト）
-  $('#btn-shuffle').onclick = () => { G.topic = randomTopic(G.category, G.topic); $('#topic-text').textContent = G.topic; };
-  $('#topic-cat').onchange = e => { G.category = e.target.value; G.topic = randomTopic(G.category); hostBroadcast(); };
+  $('#btn-shuffle').onclick = () => { G.topic = randomTopic(G.topic); $('#topic-text').textContent = G.topic; $('#in-topic').value = ''; };
+  $('#btn-topic-note').onclick = () => openPicker('ノートから選ぶ', 1, p => { $('#in-topic').value = p[0]; toast('「' + p[0] + '」を入れました'); });
+  $('#btn-topic-save').onclick = () => {
+    const t = cleanTopic($('#in-topic').value || G.topic);
+    if (!t) return;
+    toast(noteAdd(t) ? 'ノートに保存しました' : 'すでにノートにあります');
+  };
   $('#btn-round-start').onclick = () => {
     const custom = $('#in-topic').value.trim();
     hostStartRound(custom || G.topic, $('#in-example').value.trim());
   };
+
+  // お題ノート
+  $('#btn-note-open').onclick = openNote;
+  $('#btn-note-back').onclick = () => show('s-home');
+  const addNote = () => { const i = $('#note-in'); if (noteAdd(i.value)) { i.value = ''; renderNote(); } else if (i.value.trim()) toast('すでにあるお題です'); };
+  $('#note-add').onclick = addNote;
+  $('#note-in').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) addNote(); });
+  updateNoteCount();
 
   // 回答
   $$('.tab').forEach(t => t.onclick = () => setMode(t.dataset.mode));

@@ -42,13 +42,16 @@
       <button class="btn accent big" id="btn-join">部屋に参加する</button>
       <p class="status" id="home-status"></p>
     </div>
+    <button class="btn big note-open" id="btn-note-open">📒 お題ノート <small id="note-count"></small></button>
     <details class="howto">
       <summary>あそびかた</summary>
       <ol>
         <li>ホストが部屋を作って、部屋コードか招待リンクを友だちに送ります。</li>
+        <li>お題のモードを選びます：誰もお題を知らない「ランダム」、ホストが出す「ホストが出す」、みんなで出し合う「持ち寄り」。</li>
         <li>お題が出たら、制限時間内に手書きか文字で答えます。ほかの人の答えは見えません。</li>
-        <li>全員の答えを同時に公開。ホストが「正解」「不正解」を判定します。</li>
-        <li>正解で1点。全員正解ならみんなにボーナス2点！</li>
+        <li>全員の答えを同時に公開。ホストが「成功」「失敗」を判定します。</li>
+        <li>成功で1点。全員成功ならみんなにボーナス2点！</li>
+        <li>「お題ノート」に自分のお題をためておくと、次からすぐ使えます。</li>
       </ol>
     </details>
   </section>
@@ -65,19 +68,13 @@
       <ul class="plist" id="lobby-players"></ul>
     </div>
     <div class="card" id="lobby-settings">
-      <h2>ルール</h2>
-      <div class="settings">
-        <label>ラウンド数
-          <select id="set-rounds"><option>3</option><option selected>5</option><option>7</option><option>10</option></select>
-        </label>
-        <label>制限時間
-          <select id="set-time"><option value="30">30秒</option><option value="45">45秒</option><option value="60" selected>60秒</option><option value="90">90秒</option><option value="120">120秒</option></select>
-        </label>
-        <label>お題カテゴリ
-          <select id="set-cat"></select>
-        </label>
-        <label class="check"><input type="checkbox" id="set-hostplays" checked> ホストも回答する</label>
-      </div>
+      <h2>お題のモード</h2>
+      <div class="modes" id="mode-list"></div>
+      <h2 class="sp">ジャンル <small>（複数えらべます。えらばないと全部）</small></h2>
+      <div class="genres" id="genre-chips"></div>
+      <h2 class="sp">ルール</h2>
+      <div class="dials" id="dials"></div>
+      <label class="check"><input type="checkbox" id="set-hostplays" checked> ホストも回答する</label>
       <p class="note">ホストは遊んでいる間このページを閉じないでください（ホストが部屋を管理しています）。</p>
       <button class="btn primary big" id="btn-start">ゲーム開始</button>
     </div>
@@ -87,7 +84,28 @@
     </div>
   </section>
 
-  <!-- お題選び -->
+  <!-- お題を持ち寄る -->
+  <section id="s-collect" class="screen hidden">
+    <p class="round-label">お題を持ち寄ろう</p>
+    <div class="card">
+      <p class="note first" id="collect-desc"></p>
+      <div id="collect-inputs" class="collect-inputs"></div>
+      <button class="btn" id="btn-collect-note">📒 ノートから選ぶ</button>
+      <label class="check"><input type="checkbox" id="collect-save" checked> 入力したお題をノートにも保存する</label>
+      <button class="btn primary big" id="btn-collect-send">これで出す</button>
+      <p class="sent-mark hidden" id="collect-sent">✅ 出しました（出し直せます）</p>
+    </div>
+    <div class="card">
+      <h2>みんなの状況 <small id="collect-total"></small></h2>
+      <ul class="chips" id="collect-status"></ul>
+    </div>
+    <div class="card" id="collect-host">
+      <p class="note first">全員が出すと自動ではじまります。待てない場合はここから開始できます（足りない分はジャンルのお題で補います）。</p>
+      <button class="btn big" id="btn-collect-close">締め切って始める</button>
+    </div>
+  </section>
+
+  <!-- お題選び（ホストが出すモード） -->
   <section id="s-topic" class="screen hidden">
     <p class="round-label" id="topic-round"></p>
     <div id="topic-host">
@@ -96,14 +114,17 @@
         <div class="topic big" id="topic-text"></div>
         <div class="row">
           <button class="btn" id="btn-shuffle">🔀 別のお題</button>
-          <select id="topic-cat"></select>
+          <button class="btn" id="btn-topic-note">📒 ノートから</button>
         </div>
+        <p class="label sp">ジャンル（複数えらべます）</p>
+        <div class="genres" id="topic-genres"></div>
       </div>
       <div class="card">
         <label class="field"><span>自分でお題を書く（任意）</span>
           <input id="in-topic" maxlength="40" placeholder="例：好きな飲み物は？">
         </label>
-        <label class="field"><span>正解例（任意・公開時にみんなに表示）</span>
+        <button class="btn-mini" id="btn-topic-save">📒 このお題をノートに保存</button>
+        <label class="field sp"><span>例（任意・公開時にみんなに表示）</span>
           <input id="in-example" maxlength="30" placeholder="例：お茶">
         </label>
         <button class="btn primary big" id="btn-round-start">このお題でスタート</button>
@@ -168,10 +189,11 @@
   <section id="s-reveal" class="screen hidden">
     <p class="round-label" id="rev-round"></p>
     <div class="topic-card" id="rev-topic"></div>
+    <p class="origin hidden" id="rev-origin"></p>
     <p class="example hidden" id="rev-example"></p>
     <div class="answers" id="rev-answers"></div>
     <div id="rev-host" class="card">
-      <p class="note">各回答に「⭕ 正解」か「❌ 不正解」を付けて確定してください。確定後は変更できません。</p>
+      <p class="note">各回答に「⭕ 成功」か「❌ 失敗」を付けて確定してください。確定後は変更できません。</p>
       <div class="row">
         <button class="btn" id="btn-all-ok">全員 ⭕</button>
         <button class="btn primary" id="btn-confirm" disabled>判定を確定する</button>
@@ -184,7 +206,8 @@
   <section id="s-result" class="screen hidden">
     <p class="round-label" id="res-round"></p>
     <div class="topic-card" id="res-topic"></div>
-    <div class="bonus hidden" id="res-bonus">🎉 全員正解！ 以心伝心ボーナス +2点 🎉</div>
+    <div class="bonus hidden" id="res-bonus">🎉 全員成功！ 以心伝心ボーナス +2点 🎉</div>
+    <p class="origin hidden" id="res-origin"></p>
     <p class="example hidden" id="res-example"></p>
     <div class="answers" id="res-answers"></div>
     <div class="card"><h2>得点</h2><ul class="score-list" id="res-scores"></ul></div>
@@ -209,6 +232,23 @@
     <div class="card center" id="fin-wait"><p class="waiting">ホストの操作を待っています<span class="dots"></span></p></div>
   </section>
 
+  <!-- お題ノート -->
+  <section id="s-note" class="screen hidden">
+    <div class="note-head">
+      <button class="btn-mini" id="btn-note-back">← もどる</button>
+      <h2>📒 お題ノート</h2>
+    </div>
+    <div class="card">
+      <p class="note first">自分で作ったお題をためておけます。このブラウザに保存されます。持ち寄りモードやホストのお題選びですぐ使えます。</p>
+      <div class="note-add">
+        <input id="note-in" maxlength="40" placeholder="例：好きな給食は？">
+        <button class="btn accent" id="note-add">追加</button>
+      </div>
+      <ul class="note-list" id="note-list"></ul>
+      <p class="note center" id="note-empty">まだお題がありません</p>
+    </div>
+  </section>
+
 </main>
 
 <div id="toast" class="toast"></div>
@@ -217,6 +257,18 @@
   <div class="modal-box">
     <p id="modal-text"></p>
     <div class="row" id="modal-btns"></div>
+  </div>
+</div>
+
+<div id="picker" class="modal hidden">
+  <div class="modal-box picker-box">
+    <p class="picker-title" id="picker-title">ノートから選ぶ</p>
+    <ul class="picker-list" id="picker-list"></ul>
+    <p class="note center hidden" id="picker-empty">ノートにお題がありません。ホームの「お題ノート」で追加できます。</p>
+    <div class="row">
+      <button class="btn" id="picker-cancel">とじる</button>
+      <button class="btn primary" id="picker-ok">決定</button>
+    </div>
   </div>
 </div>
 

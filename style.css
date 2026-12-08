@@ -190,3 +190,58 @@ select{padding:8px 10px;border:2px solid var(--line);border-radius:10px;backgrou
   .settings{grid-template-columns:1fr}
   .tbtn{width:40px}
 }
+
+/* ===== v2: モード・ジャンル・ダイヤル・持ち寄り・ノート ===== */
+.sp{margin-top:14px}
+h2.sp{margin-bottom:8px}
+.note.first{margin-top:0}
+.check{display:flex;align-items:center;gap:8px;margin:12px 0 4px;font-size:.95rem;color:var(--ink)}
+.check input[type=checkbox]{width:20px;height:20px;accent-color:var(--coral)}
+.modes{display:grid;gap:8px}
+.mode{appearance:none;font:inherit;text-align:left;display:flex;gap:10px;align-items:center;border:2px solid var(--line);background:#fff;border-radius:14px;padding:10px 12px;cursor:pointer;color:var(--ink)}
+.mode .ic{font-size:1.6rem;width:1.8em;text-align:center}
+.mode b{display:block;font-size:1rem}
+.mode small{display:block;color:var(--muted);font-weight:500;line-height:1.35}
+.mode.on{border-color:var(--ink);background:#fff3e0;box-shadow:0 3px 0 var(--ink)}
+.genres{display:flex;flex-wrap:wrap;gap:6px}
+.genre{appearance:none;font:inherit;font-weight:700;font-size:.85rem;border:2px solid var(--line);background:#fff;color:var(--muted);border-radius:999px;padding:5px 12px;cursor:pointer}
+.genre.on{background:var(--teal);border-color:var(--teal-d);color:#fff}
+.dials{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dial{border:2px solid var(--line);border-radius:16px;background:#fffaf4;padding:8px 6px 10px;text-align:center;user-select:none;-webkit-user-select:none}
+.dial.hidden{display:none}
+.dial .d-title{font-size:.8rem;color:var(--muted);font-weight:700}
+.dial svg{display:block;width:100%;max-width:150px;margin:0 auto;touch-action:none;cursor:grab}
+.dial .d-track{fill:none;stroke:var(--line);stroke-width:12;stroke-linecap:round}
+.dial .d-val{fill:none;stroke:var(--coral);stroke-width:12;stroke-linecap:round}
+.dial .d-knob{fill:#fff;stroke:var(--ink);stroke-width:3}
+.dial .d-num{font-size:30px;font-weight:800;fill:var(--ink);text-anchor:middle;font-family:inherit}
+.dial .d-unit{font-size:12px;font-weight:700;fill:var(--muted);text-anchor:middle;font-family:inherit}
+.dial .d-mood{font-size:.8rem;font-weight:800;color:var(--teal-d);min-height:1.2em}
+.dial .d-btns{display:flex;gap:8px;justify-content:center;margin-top:4px}
+.dial .d-btns button{appearance:none;width:34px;height:30px;border:2px solid var(--line);background:#fff;border-radius:10px;font:inherit;font-weight:800;cursor:pointer;color:var(--ink)}
+.dial.ro svg{cursor:default;pointer-events:none}
+.collect-inputs{display:grid;gap:8px;margin-bottom:8px}
+.collect-inputs input{width:100%;padding:11px 14px;border:2px solid var(--line);border-radius:12px;background:#fffdfa;font-size:1.02rem;outline:none}
+.collect-inputs input:focus{border-color:var(--teal)}
+#btn-collect-note{width:100%}
+.origin{text-align:center;font-weight:700;color:var(--muted);margin:4px 0;font-size:.9rem}
+.note-open{background:#fff;margin-top:4px}
+.note-open small{color:var(--muted);font-weight:700}
+.note-head{display:flex;align-items:center;gap:10px;margin:6px 0}
+.note-add{display:flex;gap:8px}
+.note-add input{flex:1;min-width:0;padding:11px 14px;border:2px solid var(--line);border-radius:12px;background:#fffdfa;font-size:1rem;outline:none}
+.note-add input:focus{border-color:var(--teal)}
+.note-add .btn{padding:8px 16px}
+.note-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
+.note-list li{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:12px;background:#fffaf4}
+.note-list .t{flex:1;font-weight:700;word-break:break-all}
+.note-list input{flex:1;min-width:0;padding:7px 10px;border:2px solid var(--teal);border-radius:10px;font-size:1rem}
+.note-list button{appearance:none;border:2px solid var(--line);background:#fff;border-radius:10px;padding:5px 9px;cursor:pointer;font:inherit}
+.picker-box{text-align:left}
+.picker-title{font-weight:800;margin:0 0 8px;text-align:center}
+.picker-list{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px;max-height:50vh;overflow:auto}
+.picker-list li{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:12px;background:#fffaf4;cursor:pointer;font-weight:700}
+.picker-list li.on{background:#dff5ec;outline:2px solid var(--ok)}
+.picker-list li.dis{opacity:.4;cursor:not-allowed}
+.picker-box .row .btn{margin-top:0}
+@media (max-width:360px){.dials{grid-template-columns:1fr}}
