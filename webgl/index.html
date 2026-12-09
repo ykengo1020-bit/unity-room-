@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>以心伝心ゲーム (Unity WebGL版)</title>
+<style>
+  html,body{margin:0;height:100%;background:#fbf1de;overflow:hidden}
+  #unity-container{position:fixed;inset:0}
+  #unity-canvas{width:100%;height:100%;display:block;background:#fbf1de}
+  #loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;color:#7a5a2a;background:#fbf1de}
+  #bar{width:260px;height:14px;border-radius:7px;background:#ead9b5;overflow:hidden;margin-top:14px}
+  #fill{height:100%;width:0;background:#e8913a;transition:width .2s}
+</style>
+</head>
+<body>
+<div id="unity-container"><canvas id="unity-canvas" tabindex="-1"></canvas></div>
+<div id="loading"><div>よみこみ中…（初回は少し時間がかかります）</div><div id="bar"><div id="fill"></div></div></div>
+<script src="Build/unityroom.loader.js"></script>
+<script>
+createUnityInstance(document.querySelector("#unity-canvas"), {
+  dataUrl: "Build/unityroom.data",
+  frameworkUrl: "Build/unityroom.framework.js",
+  codeUrl: "Build/unityroom.wasm",
+  streamingAssetsUrl: "StreamingAssets",
+  companyName: "ishin",
+  productName: "IshinDenshin",
+  productVersion: "1.0"
+}, function (p) {
+  document.getElementById("fill").style.width = (p * 100) + "%";
+}).then(function () {
+  document.getElementById("loading").style.display = "none";
+}).catch(function (e) { document.getElementById("loading").textContent = "よみこみに失敗しました: " + e; });
+</script>
+</body>
+</html>
