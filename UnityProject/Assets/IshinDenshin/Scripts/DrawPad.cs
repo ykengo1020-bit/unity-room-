@@ -131,9 +131,15 @@ namespace IshinDenshin
         bool drawing;
         int pointerId;
         Texture2D tex;
-        Color32[] buf;
+        Color32[] buf, disp;
+        bool[] gridMask;
+        bool showGrid = true;
         bool dirty;
         RectTransform rt;
+        static readonly Color32 GridCol = new Color32(232, 218, 204, 255);
+
+        /// <summary>方眼を表示する（線は絵の下に敷く。絵や消しゴムの跡には重ならない）。</summary>
+        public bool ShowGrid { get => showGrid; set { if (showGrid == value) return; showGrid = value; dirty = true; } }
 
         public bool HasInk { get { foreach (var s in strokes) if (!s.e) return true; return false; } }
         public bool CanUndo => strokes.Count > 0;
@@ -144,6 +150,18 @@ namespace IshinDenshin
             rt = (RectTransform)transform;
             tex = new Texture2D(Res, Res, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             buf = new Color32[Res * Res];
+            disp = new Color32[Res * Res];
+            gridMask = new bool[Res * Res];
+            for (int i = 1; i < 10; i++)
+            {
+                int p = Mathf.RoundToInt(Res * i / 10f);
+                for (int k = 0; k < Res; k++)
+                    for (int w = -1; w <= 0; w++)
+                    {
+                        gridMask[k * Res + Mathf.Clamp(p + w, 0, Res - 1)] = true;
+                        gridMask[Mathf.Clamp(p + w, 0, Res - 1) * Res + k] = true;
+                    }
+            }
             GetComponent<RawImage>().texture = tex;
             Redraw();
         }
@@ -203,7 +221,17 @@ namespace IshinDenshin
         {
             if (!dirty) return;
             dirty = false;
-            tex.SetPixels32(buf);
+            if (showGrid)
+            {
+                // 白い紙の部分だけ方眼の色にする → 線や消しゴムの跡が方眼の上に来る
+                for (int i = 0; i < buf.Length; i++)
+                {
+                    var c = buf[i];
+                    disp[i] = (gridMask[i] && c.r == 255 && c.g == 255 && c.b == 255) ? GridCol : c;
+                }
+                tex.SetPixels32(disp);
+            }
+            else tex.SetPixels32(buf);
             tex.Apply(false);
         }
 

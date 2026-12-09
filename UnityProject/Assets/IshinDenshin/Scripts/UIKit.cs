@@ -1,6 +1,7 @@
 // コードで uGUI を組み立てるための小道具（角丸スプライト、ボタン、ラベル、レイアウト）。
 using System;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace IshinDenshin
@@ -184,16 +185,22 @@ namespace IshinDenshin
             var img = Img(parent, "Button:" + text, back, Round, cornerScale);
             var b = img.gameObject.AddComponent<Button>();
             var colors = b.colors;
-            colors.highlightedColor = new Color(0.96f, 0.96f, 0.96f);
-            colors.pressedColor = new Color(0.85f, 0.85f, 0.85f);
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(0.88f, 0.88f, 0.88f);   // カーソルを乗せると少し暗く
+            colors.selectedColor = Color.white;
+            colors.pressedColor = new Color(0.74f, 0.74f, 0.74f);       // 押すとさらに暗く
             colors.disabledColor = Color.white;
+            colors.fadeDuration = 0.06f;
             b.colors = colors;
+            b.onClick.AddListener(() => { Sfx.Click(); });
             if (onClick != null) b.onClick.AddListener(() => onClick());
             if (raised)
             {
                 var sh = img.gameObject.AddComponent<Shadow>();
                 sh.effectColor = Ink; sh.effectDistance = new Vector2(0, -5);
+                img.gameObject.AddComponent<PressFx>().shadow = sh;   // 押すとぺこっと凹む
             }
+            else img.gameObject.AddComponent<PressFx>();
             var border = Border(img.transform, raised ? Ink : Line, cornerScale * 0.9f);
             var t = Label(img.transform, text, fontSize, fore, TextAnchor.MiddleCenter);
             t.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -204,12 +211,19 @@ namespace IshinDenshin
 
         public static Image Avatar(Transform parent, string name, int index, float size)
         {
-            var img = Img(parent, "Avatar", AvatarColors[((index % AvatarColors.Length) + AvatarColors.Length) % AvatarColors.Length], Circle);
+            // 枠（固定サイズ）の中に丸を置く。行の高さに引き伸ばされて楕円になるのを防ぐ。
+            var wrap = Rect("AvatarWrap", parent);
+            LE(wrap, size, size, size, 0);
+            wrap.GetComponent<LayoutElement>().minWidth = size;
+            var img = Img(wrap, "Avatar", AvatarColors[((index % AvatarColors.Length) + AvatarColors.Length) % AvatarColors.Length], Circle);
             img.type = Image.Type.Simple;
+            img.preserveAspect = true;
+            var r = img.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+            r.sizeDelta = new Vector2(size, size);
+            r.anchoredPosition = Vector2.zero;
             var t = Label(img.transform, string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1), Mathf.RoundToInt(size * 0.5f), Color.white);
             Stretch(t.rectTransform);
-            LE(img, size, size, size, 0);
-            var le = img.GetComponent<LayoutElement>(); le.minWidth = size;
             return img;
         }
 
@@ -221,6 +235,41 @@ namespace IshinDenshin
                 c.SetActive(false);
                 UnityEngine.Object.Destroy(c);
             }
+        }
+    }
+
+    /// <summary>ボタンを押している間だけ、少し沈ませる（影が小さくなる）。</summary>
+    public class PressFx : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+    {
+        public Shadow shadow;
+        bool pressed;
+        Vector2 shadowDist;
+        const float Sink = 4f;
+
+        void Awake() { if (shadow != null) shadowDist = shadow.effectDistance; }
+
+        public void OnPointerDown(PointerEventData e)
+        {
+            if (pressed) return;
+            var b = GetComponent<Button>();
+            if (b != null && !b.interactable) return;
+            pressed = true;
+            var rt = (RectTransform)transform;
+            rt.anchoredPosition += new Vector2(0, -Sink);
+            if (shadow != null) shadow.effectDistance = new Vector2(shadowDist.x, shadowDist.y + Sink);
+        }
+
+        public void OnPointerUp(PointerEventData e) => Release();
+        public void OnPointerExit(PointerEventData e) => Release();
+        void OnDisable() => Release();
+
+        void Release()
+        {
+            if (!pressed) return;
+            pressed = false;
+            var rt = (RectTransform)transform;
+            rt.anchoredPosition += new Vector2(0, Sink);
+            if (shadow != null) shadow.effectDistance = shadowDist;
         }
     }
 }

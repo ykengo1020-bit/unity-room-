@@ -6,8 +6,9 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
+html{background:var(--bg)}
 body{
-  background:var(--bg) radial-gradient(circle at 10% 0%, #ffe3d1 0, transparent 40%) no-repeat;
+  background:radial-gradient(circle at 10% 0%, #ffe3d1 0, transparent 40%) no-repeat fixed;   /* fixed：ページが短くても背景が途中で切れない */
   color:var(--ink);
   font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Yu Gothic",system-ui,sans-serif;
   font-weight:500; min-height:100vh; min-height:100dvh;
@@ -245,3 +246,38 @@ h2.sp{margin-bottom:8px}
 .picker-list li.dis{opacity:.4;cursor:not-allowed}
 .picker-box .row .btn{margin-top:0}
 @media (max-width:360px){.dials{grid-template-columns:1fr}}
+
+/* ===== v3：ホバー・設定・横長 ===== */
+.btn:hover:not(:disabled){filter:brightness(.9)}
+.btn:active:not(:disabled){filter:brightness(.82)}
+.btn-mini:hover,.tab:hover,.tbtn:hover:not(:disabled),.genre:hover,.mode:hover{filter:brightness(.92)}
+.btn-mini:active,.tab:active,.tbtn:active:not(:disabled){transform:translateY(2px);filter:brightness(.85)}
+.color:hover{transform:scale(1.1)}
+.pad-wrap{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px)}
+body.nogrid .pad-wrap{background-image:none}
+#btn-settings{position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));z-index:30;background:#fff;box-shadow:0 2px 0 rgba(58,46,42,.12)}
+#topbar{padding-left:112px}
+.hero{padding-top:46px}
+.set-toggle{display:block;width:100%;margin:8px 0}
+.avatar{aspect-ratio:1/1;min-width:30px;min-height:30px}
+.acard .avatar{min-width:22px;min-height:22px}
+@media (min-width:900px) and (min-aspect-ratio:5/4){
+  main{max-width:1180px}
+  #s-home{display:grid;grid-template-columns:420px 1fr;column-gap:28px;align-items:start}
+  #s-home .hero{grid-column:1;grid-row:1;align-self:start}
+  #s-home .howto{grid-column:1;grid-row:1;align-self:end}
+  #s-home > .card{grid-column:2;grid-row:1}
+  #s-home .note-open{grid-column:2;grid-row:2}
+  #s-lobby{display:grid;grid-template-columns:400px 1fr;column-gap:24px;align-items:start}
+  #s-lobby > .card:nth-of-type(1),#s-lobby > .card:nth-of-type(2),#lobby-wait{grid-column:1}
+  #lobby-settings{grid-column:2;grid-row:1 / span 3}
+  #s-answer{display:grid;grid-template-columns:360px 1fr;column-gap:28px;align-items:start;grid-template-rows:auto auto auto auto 1fr}
+  #s-answer .ans-head{grid-column:1;grid-row:1}
+  #s-answer .timebar{grid-column:1;grid-row:2}
+  #s-answer .topic-card{grid-column:1;grid-row:3}
+  #s-answer > .card:last-child{grid-column:1;grid-row:4}
+  #ans-input{grid-column:2;grid-row:1 / span 5}
+  #ans-sent,#ans-spectate{grid-column:2;grid-row:1}
+  .pad-wrap{width:min(100%, 56vh, 56dvh)}
+  .answers{grid-template-columns:repeat(4,1fr)}
+}

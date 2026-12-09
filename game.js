@@ -539,8 +539,22 @@ function setView(s) {
   render();
 }
 
+let lastPhaseSfx = null, lastTickSec = -1;
+function phaseSfx() {
+  Sfx.setPlaying(view.phase === 'answer');
+  if (view.phase === lastPhaseSfx) return;
+  lastPhaseSfx = view.phase;
+  if (view.phase === 'answer') { Sfx.start(); lastTickSec = -1; }
+  else if (view.phase === 'reveal') Sfx.reveal();
+  else if (view.phase === 'result') {
+    if (view.allBonus) Sfx.bonus();
+    else if (view.judgments && clientId in view.judgments) (view.judgments[clientId] ? Sfx.ok() : Sfx.ng());
+  } else if (view.phase === 'final') Sfx.final();
+}
+
 function render() {
   if (!view) return;
+  phaseSfx();
   $('#topbar').classList.remove('hidden');
   $('#tb-code').textContent = roomCode;
   const me = playerById(clientId);
@@ -892,6 +906,7 @@ function tick() {
   const sec = Math.ceil(rem / 1000);
   const t = $('#ans-timer'); t.textContent = sec;
   const hurry = sec <= 10;
+  if (sec !== lastTickSec) { lastTickSec = sec; if (sec > 0 && sec <= 5) Sfx.tick(); }
   t.classList.toggle('hurry', hurry);
   const bar = $('#ans-bar');
   bar.style.width = (100 * rem / (view.timeLimit * 1000)) + '%';
@@ -915,6 +930,7 @@ function submitAnswer() {
   const ans = currentAnswer(answerMode);
   if (!ans) { toast(answerMode === 'text' ? '答えを入力してください' : '答えを書いてください'); return; }
   localSubmitted = true;
+  Sfx.submit();
   sendAnswer(ans);
   render();
 }
@@ -1233,7 +1249,26 @@ function readCode() {
   return c;
 }
 
+function bindSettings() {
+  const label = () => {
+    const st = Sfx.settings;
+    const set = (id, text, on) => { const b = $(id); b.textContent = text + '：' + (on ? 'ON' : 'OFF'); b.classList.toggle('primary', on); };
+    set('#set-bgm', 'BGM（音楽）', st.bgm); set('#set-se', '効果音', st.se); set('#set-grid', '手書きの方眼', st.grid);
+  };
+  $('#btn-settings').onclick = () => { label(); $('#settings').classList.remove('hidden'); };
+  $('#set-close').onclick = () => $('#settings').classList.add('hidden');
+  $('#set-bgm').onclick = () => { Sfx.setBgm(!Sfx.settings.bgm); Sfx.toggle(); label(); };
+  $('#set-se').onclick = () => { Sfx.setSe(!Sfx.settings.se); Sfx.toggle(); label(); };
+  $('#set-grid').onclick = () => { Sfx.setGrid(!Sfx.settings.grid); label(); };
+  // ボタンを押したときの音（設定ボタンは自前の音を鳴らす）
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('button');
+    if (b && !b.classList.contains('set-toggle')) Sfx.click();
+  });
+}
+
 function bindUI() {
+  bindSettings();
   $('#in-name').value = store.getL('name') || '';
   const qRoom = (params.get('room') || '').toUpperCase();
   if (qRoom) $('#in-code').value = qRoom;
