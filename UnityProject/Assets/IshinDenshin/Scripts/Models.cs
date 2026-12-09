@@ -115,9 +115,10 @@ namespace IshinDenshin
         public bool connected = true;
         public bool isHost;
         public bool submitted;
+        public int av = -1;   // アイコン（-1 = おまかせ）
 
         public D ToDict() => new D {
-            { "id", id }, { "name", name }, { "score", score }, { "connected", connected }, { "isHost", isHost }, { "submitted", submitted } };
+            { "id", id }, { "name", name }, { "score", score }, { "connected", connected }, { "isHost", isHost }, { "submitted", submitted }, { "av", av } };
 
         public static PlayerInfo FromDict(D d) => new PlayerInfo
         {
@@ -127,6 +128,7 @@ namespace IshinDenshin
             connected = Json.Bool(d, "connected", true),
             isHost = Json.Bool(d, "isHost"),
             submitted = Json.Bool(d, "submitted"),
+            av = Math.Max(-1, Math.Min(99, Json.Int(d, "av", -1))),
         };
     }
 
@@ -265,7 +267,7 @@ namespace IshinDenshin
                 phase = Json.Str(d, "phase", "lobby"),
                 round = Json.Int(d, "round"),
                 totalRounds = Json.Int(d, "totalRounds", 5),
-                timeLimit = Math.Max(1, Json.Int(d, "timeLimit", 60)),
+                timeLimit = Math.Max(0, Json.Int(d, "timeLimit", 60)),
                 hostPlays = Json.Bool(d, "hostPlays", true),
                 mode = Json.Str(d, "mode", Modes.Random),
                 roundsSetting = Json.Int(d, "roundsSetting", 5),

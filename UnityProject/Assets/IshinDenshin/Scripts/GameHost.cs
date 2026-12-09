@@ -22,8 +22,8 @@ namespace IshinDenshin
         public const int MaxTopicLen = 40;
 
         // ダイヤルで選べる範囲
-        public const int RoundsMin = 1, RoundsMax = 30;
-        public const int TimeMin = 10, TimeMax = 180;
+        public const int RoundsMin = 0, RoundsMax = 30;   // 0 = むせいげん（持ち寄りでは「山札ぜんぶ」）
+        public const int TimeMin = 10, TimeMax = 180;     // TimeLimit 0 = むせいげん
         public const int BringMin = 1, BringMax = 10;
         public const int MixMin = 0, MixMax = 20;
 
@@ -32,6 +32,7 @@ namespace IshinDenshin
             public string id, name;
             public int score;
             public bool connected = true, isHost;
+            public int av = -1;
         }
 
         class DeckItem
@@ -43,7 +44,7 @@ namespace IshinDenshin
         public string Mode { get; private set; } = Modes.Random;
         public List<string> Genres { get; private set; } = new List<string>();   // 空 = すべてのジャンル
         public int RoundsSetting { get; private set; } = 5;    // 持ち寄りモードで 0 のときは「山札ぜんぶ」
-        public int TimeLimit { get; private set; } = 60;
+        public int TimeLimit { get; private set; } = 60;       // 0 = 時間制限なし
         public int BringCount { get; private set; } = 3;      // 1人が持ち寄るお題の数
         public int MixCount { get; private set; } = 0;        // 持ち寄りに混ぜるジャンルのお題の数
         public bool HostPlays { get; private set; } = true;
@@ -51,7 +52,8 @@ namespace IshinDenshin
         // ===== 進行状態 =====
         public string Phase { get; private set; } = "lobby";
         public int Round { get; private set; }
-        public int TotalRounds { get; private set; } = 5;     // このゲームで実際に遊ぶラウンド数
+        public int TotalRounds { get; private set; } = 5;     // このゲームで実際に遊ぶラウンド数（0 = むせいげん）
+        public bool Unlimited => Mode != Modes.Bring && TotalRounds == 0;
         public string Topic { get; private set; } = "";
         public string TopicBy { get; private set; } = "";     // 持ち寄りの出題者の名前
         public string TopicGenre { get; private set; } = "";  // ジャンルから出たときのジャンル名
@@ -113,24 +115,33 @@ namespace IshinDenshin
 
         // ===== 接続 =====
         /// <returns>エラーメッセージ（参加できたら null）</returns>
-        public string Join(string id, string name)
+        public string Join(string id, string name, int av = -1)
         {
             var p = P(id);
             if (p == null && ConnectedCount >= MaxPlayers) return "部屋がいっぱいです（最大" + MaxPlayers + "人）";
             if (p != null)
             {
                 p.connected = true;
+                p.av = av;
                 p.name = UniqueName(name, id);
                 Say(p.name + " さんが戻ってきました");
             }
             else
             {
-                p = new HostPlayer { id = id, name = UniqueName(name, id) };
+                p = new HostPlayer { id = id, name = UniqueName(name, id), av = av };
                 players.Add(p);
                 Say(p.name + " さんが参加しました");
             }
             Changed();
             return null;
+        }
+
+        public void SetAvatar(string id, int av)
+        {
+            var p = P(id);
+            if (p == null) return;
+            p.av = Math.Max(-1, Math.Min(99, av));
+            Changed();
         }
 
         public void Disconnect(string id, bool leaving)
@@ -158,7 +169,6 @@ namespace IshinDenshin
             if (Phase != "lobby") return;
             if (mode != Modes.Random && mode != Modes.Host && mode != Modes.Bring) return;
             Mode = mode;
-            if (mode != Modes.Bring && RoundsSetting == 0) RoundsSetting = 5;
             Changed();
         }
         public void SetGenres(IEnumerable<string> genres)
@@ -176,11 +186,10 @@ namespace IshinDenshin
         public void SetRounds(int v)
         {
             if (Phase != "lobby") return;
-            int min = Mode == Modes.Bring ? 0 : RoundsMin;
-            RoundsSetting = Math.Max(min, Math.Min(RoundsMax, v));
+            RoundsSetting = Math.Max(RoundsMin, Math.Min(RoundsMax, v));
             Changed();
         }
-        public void SetTimeLimit(int v) { if (Phase != "lobby") return; TimeLimit = Math.Max(TimeMin, Math.Min(TimeMax, v)); Changed(); }
+        public void SetTimeLimit(int v) { if (Phase != "lobby") return; TimeLimit = v < TimeMin ? 0 : Math.Min(TimeMax, v); Changed(); }
         public void SetBringCount(int v) { if (Phase != "lobby") return; BringCount = Math.Max(BringMin, Math.Min(BringMax, v)); Changed(); }
         public void SetMixCount(int v) { if (Phase != "lobby") return; MixCount = Math.Max(MixMin, Math.Min(MixMax, v)); Changed(); }
         public void SetHostPlays(bool v) { if (Phase != "lobby") return; HostPlays = v; Changed(); }
@@ -204,10 +213,10 @@ namespace IshinDenshin
                 Changed();
                 return true;
             }
-            TotalRounds = Math.Max(1, RoundsSetting);
+            TotalRounds = RoundsSetting;   // 0 = むせいげん
             if (Mode == Modes.Random)
             {
-                deck = GenreItems(TotalRounds, new HashSet<string>());
+                deck = GenreItems(TotalRounds == 0 ? 60 : TotalRounds, new HashSet<string>());
                 Round = 1;
                 BeginDeckRound();
             }
@@ -341,7 +350,7 @@ namespace IshinDenshin
             if (parts.Count == 0) { Say("回答する人がいません"); return false; }
             ResetRound();
             Participants = parts;
-            endsAt = now() + TimeLimit * 1000L;
+            endsAt = TimeLimit == 0 ? now() + 1000L * 3600 * 24 * 365 : now() + TimeLimit * 1000L;
             Phase = "answer";
             Changed();
             return true;
@@ -393,6 +402,28 @@ namespace IshinDenshin
             Changed();
         }
 
+        /// <summary>ホストが回答をしめきる（時間制限なしのときや、早く進めたいとき）。</summary>
+        public void CloseAnswering()
+        {
+            if (Phase != "answer") return;
+            endsAt = now();
+            Changed();
+        }
+
+        public void JudgeAllNg()
+        {
+            if (Phase != "reveal") return;
+            foreach (var id in Participants) DraftJudge[id] = false;
+        }
+
+        /// <summary>ホストがここでゲームを終わらせて最終結果へ。</summary>
+        public void EndGame()
+        {
+            if (Phase != "result" && Phase != "reveal" && Phase != "answer" && Phase != "topic") return;
+            Phase = "final";
+            Changed();
+        }
+
         public void Judge(string pid, bool ok) { if (Phase == "reveal" && Participants.Contains(pid)) DraftJudge[pid] = ok; }
 
         public void JudgeAllOk()
@@ -432,8 +463,10 @@ namespace IshinDenshin
         public void Next()
         {
             if (Phase != "result") return;
-            if (Round >= TotalRounds) { Phase = "final"; Changed(); return; }
+            if (TotalRounds > 0 && Round >= TotalRounds) { Phase = "final"; Changed(); return; }
             Round++;
+            if (Mode == Modes.Random && Round > deck.Count)
+                deck.AddRange(GenreItems(60, new HashSet<string>(deck.Select(d => d.topic).Skip(Math.Max(0, deck.Count - 40)))));
             if (Mode == Modes.Host) GoTopic();
             else BeginDeckRound();
         }
@@ -481,13 +514,13 @@ namespace IshinDenshin
                 hostPlays = HostPlays, mode = Mode, genres = new List<string>(Genres), roundsSetting = RoundsSetting,
                 bringCount = BringCount, mixCount = MixCount, broughtTotal = BroughtTotal,
                 topic = Phase == "collect" || Phase == "lobby" ? "" : Topic, hostId = HostId,
-                remaining = Phase == "answer" ? Math.Max(0, endsAt - now()) : 0,
+                remaining = Phase == "answer" ? Math.Max(0, endsAt - now()) : 0,   // 時間制限なしのときは約1年ぶん
                 participants = new List<string>(Participants),
             };
             foreach (var p in players)
                 v.players.Add(new PlayerInfo
                 {
-                    id = p.id, name = p.name, score = p.score, connected = p.connected, isHost = p.isHost,
+                    id = p.id, name = p.name, score = p.score, connected = p.connected, isHost = p.isHost, av = p.av,
                     submitted = Phase == "collect" ? brought.ContainsKey(p.id) : Answers.ContainsKey(p.id),
                 });
             if (open)

@@ -12,6 +12,17 @@ namespace IshinDenshin
         // ---- 設定（端末に保存） ----
         public static bool BgmOn { get => PlayerPrefs.GetInt("ishin_bgm", 1) == 1; set { PlayerPrefs.SetInt("ishin_bgm", value ? 1 : 0); PlayerPrefs.Save(); } }
         public static bool SeOn { get => PlayerPrefs.GetInt("ishin_se", 1) == 1; set { PlayerPrefs.SetInt("ishin_se", value ? 1 : 0); PlayerPrefs.Save(); } }
+        // 音量などは 0〜10 の整数で保存
+        static int GetI(string k, int d) => Mathf.Clamp(PlayerPrefs.GetInt(k, d), 0, 10);
+        static void SetI(string k, int v) { PlayerPrefs.SetInt(k, Mathf.Clamp(v, 0, 10)); PlayerPrefs.Save(); }
+        public static int MasterVol { get => GetI("ishin_vol_master", 10); set => SetI("ishin_vol_master", value); }
+        public static int BgmVol { get => GetI("ishin_vol_bgm", 10); set => SetI("ishin_vol_bgm", value); }
+        public static int SeVol { get => GetI("ishin_vol_se", 10); set => SetI("ishin_vol_se", value); }
+        public static int ClickVol { get => GetI("ishin_vol_click", 10); set => SetI("ishin_vol_click", value); }
+        public static int TickVol { get => GetI("ishin_vol_tick", 10); set => SetI("ishin_vol_tick", value); }
+        public static int ResultVol { get => GetI("ishin_vol_result", 10); set => SetI("ishin_vol_result", value); }
+        /// <summary>0: 場面に合わせる 1: いつもゆったり 2: いつもにぎやか</summary>
+        public static int Mood { get => Mathf.Clamp(PlayerPrefs.GetInt("ishin_mood", 0), 0, 2); set { PlayerPrefs.SetInt("ishin_mood", Mathf.Clamp(value, 0, 2)); PlayerPrefs.Save(); } }
         public static bool GridOn { get => PlayerPrefs.GetInt("ishin_grid", 1) == 1; set { PlayerPrefs.SetInt("ishin_grid", value ? 1 : 0); PlayerPrefs.Save(); } }
 
         AudioSource se, bgmA, bgmB;
@@ -88,29 +99,31 @@ namespace IshinDenshin
         }
 
         // ---- 公開 API ----
-        public static void Click() => P(I?.cClick, 0.55f);
-        public static void Toggle() => P(I?.cToggle, 0.6f);
-        public static void Tick() => P(I?.cTick, 0.5f);
+        public static void Click() => P(I?.cClick, 0.55f * ClickVol / 10f);
+        public static void Toggle() => P(I?.cToggle, 0.6f * ClickVol / 10f);
+        public static void Tick() => P(I?.cTick, 0.5f * TickVol / 10f);
         public static void Submit() => P(I?.cSubmit, 0.7f);
         public static void StartRound() => P(I?.cStart, 0.7f);
-        public static void Reveal() => P(I?.cReveal, 0.7f);
-        public static void Ok() => P(I?.cOk, 0.7f);
-        public static void Ng() => P(I?.cNg, 0.7f);
-        public static void Bonus() => P(I?.cBonus, 0.8f);
-        public static void Final() => P(I?.cFinal, 0.8f);
+        public static void Reveal() => P(I?.cReveal, 0.7f * ResultVol / 10f);
+        public static void Ok() => P(I?.cOk, 0.7f * ResultVol / 10f);
+        public static void Ng() => P(I?.cNg, 0.7f * ResultVol / 10f);
+        public static void Bonus() => P(I?.cBonus, 0.8f * ResultVol / 10f);
+        public static void Final() => P(I?.cFinal, 0.8f * ResultVol / 10f);
         /// <summary>true: 回答中の曲、false: ゆったりした曲</summary>
         public static void SetPlaying(bool p) { if (I != null) I.playing = p; }
 
         static void P(AudioClip c, float v)
         {
             if (I == null || c == null || !SeOn) return;
-            I.se.PlayOneShot(c, v);
+            if (v <= 0.001f) return;
+            I.se.PlayOneShot(c, v * SeVol / 10f * MasterVol / 10f);
         }
 
         void Update()
         {
-            float on = BgmOn ? 1f : 0f;
-            float ta = on * (playing ? 0f : 0.22f), tb = on * (playing ? 0.2f : 0f);
+            float on = BgmOn ? BgmVol / 10f * MasterVol / 10f : 0f;
+            bool lively = Mood == 0 ? playing : Mood == 2;
+            float ta = on * (lively ? 0f : 0.22f), tb = on * (lively ? 0.2f : 0f);
             float d = Time.unscaledDeltaTime * 0.7f;
             volA = Mathf.MoveTowards(volA, ta, d);
             volB = Mathf.MoveTowards(volB, tb, d);

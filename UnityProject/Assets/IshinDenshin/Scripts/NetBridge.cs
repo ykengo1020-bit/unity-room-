@@ -18,6 +18,10 @@ namespace IshinDenshin
         [DllImport("__Internal")] static extern string IshinNet_Poll();
         [DllImport("__Internal")] static extern void IshinNet_ShowInput(string title, string value, int maxLen, string placeholder);
         [DllImport("__Internal")] static extern string IshinNet_PollInput();
+        [DllImport("__Internal")] static extern void IshinNet_EditBegin(string value, int maxLen, string placeholder, float fontFrac, int centered);
+        [DllImport("__Internal")] static extern void IshinNet_EditRect(float x, float y, float w, float h, int visible);
+        [DllImport("__Internal")] static extern string IshinNet_EditPoll();
+        [DllImport("__Internal")] static extern void IshinNet_EditEnd();
         [DllImport("__Internal")] static extern void IshinNet_CopyText(string text);
         [DllImport("__Internal")] static extern string IshinNet_GetParam(string name);
 
@@ -60,6 +64,15 @@ namespace IshinDenshin
             }
             catch (System.Exception) { }
         }
+        // その場で入力（HTML の入力欄を Unity の入力欄に重ねる）
+        public static void EditBegin(string value, int maxLen, string placeholder, float fontFrac, bool centered)
+        {
+            SetCaptureKeyboard(false);
+            IshinNet_EditBegin(value ?? "", maxLen, placeholder ?? "", fontFrac, centered ? 1 : 0);
+        }
+        public static void EditRect(float x, float y, float w, float h, bool visible) => IshinNet_EditRect(x, y, w, h, visible ? 1 : 0);
+        public static string EditPoll() => IshinNet_EditPoll();
+        public static void EditEnd() => IshinNet_EditEnd();
         public static void CopyText(string t) => IshinNet_CopyText(t);
         public static string GetParam(string name) => IshinNet_GetParam(name);
 
@@ -90,6 +103,10 @@ namespace IshinDenshin
         public static bool NativeTextInput => false;
         public static void ShowInput(string title, string value, int maxLen, string placeholder) { }
         public static string PollInput() => null;
+        public static void EditBegin(string value, int maxLen, string placeholder, float fontFrac, bool centered) { }
+        public static void EditRect(float x, float y, float w, float h, bool visible) { }
+        public static string EditPoll() => null;
+        public static void EditEnd() { }
         public static void CopyText(string t) { GUIUtility.systemCopyBuffer = t; }
         public static string GetParam(string name) => "";
 #endif

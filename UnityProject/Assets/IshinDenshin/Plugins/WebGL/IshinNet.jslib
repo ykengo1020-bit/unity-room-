@@ -3,7 +3,7 @@
 var IshinNetLib = {
   $IN: {
     peer: null, role: null, conns: {}, seq: 0, q: [], ready: 0, hb: null,
-    inputResult: null, inputEl: null, ended: false,
+    inputResult: null, inputEl: null, ended: false, editEl: null, editFont: 0.4, editChanged: false, editDone: false,
 
     push: function (o) { IN.q.push(JSON.stringify(o)); },
 
@@ -228,6 +228,64 @@ var IshinNetLib = {
     var r = IN.inputResult;
     IN.inputResult = null;
     return IN.str(r);
+  },
+
+  // ===== その場で入力（ポップアップなし）：Unity の入力欄の上に HTML の入力欄を重ねる =====
+  IshinNet_EditBegin: function (valuePtr, maxLen, phPtr, fontFrac, centered) {
+    var value = UTF8ToString(valuePtr), ph = UTF8ToString(phPtr);
+    if (IN.editEl && IN.editEl.parentNode) IN.editEl.parentNode.removeChild(IN.editEl);
+    var fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fs && fs.tagName === 'CANVAS') {
+      try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
+    }
+    var inp = document.createElement('input');
+    inp.type = 'text'; inp.value = value; inp.placeholder = ph;
+    if (maxLen > 0) inp.maxLength = maxLen;
+    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('enterkeyhint', 'done');
+    inp.style.cssText = 'position:fixed;z-index:2147483646;box-sizing:border-box;margin:0;padding:0 14px;border:2px solid #ff6f61;border-radius:12px;outline:none;background:#fffdfa;color:#3a2e2a;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Yu Gothic",system-ui,sans-serif;text-align:' + (centered ? 'center' : 'left') + ';';
+    IN.editEl = inp; IN.editFont = fontFrac; IN.editChanged = false; IN.editDone = false;
+    inp.addEventListener('input', function () { IN.editChanged = true; });
+    inp.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.isComposing) { IN.editDone = true; inp.blur(); }
+    });
+    inp.addEventListener('keyup', function (e) { e.stopPropagation(); });
+    inp.addEventListener('blur', function () { IN.editDone = true; IN.editChanged = true; });
+    document.body.appendChild(inp);
+    inp.style.left = '-9999px'; inp.style.top = '0px'; inp.style.width = '10px'; inp.style.height = '10px';
+    setTimeout(function () { try { inp.focus(); var n = inp.value.length; inp.setSelectionRange(n, n); } catch (e) {} }, 0);
+  },
+
+  // 左・上・幅・高さは Unity 画面に対する割合（0〜1）
+  IshinNet_EditRect: function (x, y, w, h, visible) {
+    var inp = IN.editEl;
+    if (!inp) return;
+    var c = Module['canvas'];
+    if (!c) return;
+    var r = c.getBoundingClientRect();
+    inp.style.display = visible ? 'block' : 'none';
+    inp.style.left = (r.left + x * r.width) + 'px';
+    inp.style.top = (r.top + y * r.height) + 'px';
+    inp.style.width = (w * r.width) + 'px';
+    inp.style.height = (h * r.height) + 'px';
+    inp.style.fontSize = Math.max(12, IN.editFont * h * r.height) + 'px';
+  },
+
+  IshinNet_EditPoll: function () {
+    var inp = IN.editEl;
+    if (!inp || !IN.editChanged) return 0;
+    IN.editChanged = false;
+    var done = IN.editDone;
+    var res = JSON.stringify({ v: inp.value, d: done ? 1 : 0 });
+    if (done) { if (inp.parentNode) inp.parentNode.removeChild(inp); IN.editEl = null; IN.editDone = false; }
+    return IN.str(res);
+  },
+
+  IshinNet_EditEnd: function () {
+    var inp = IN.editEl;
+    if (inp && inp.parentNode) inp.parentNode.removeChild(inp);
+    IN.editEl = null; IN.editDone = false; IN.editChanged = false;
   },
 
   IshinNet_CopyText: function (textPtr) {
