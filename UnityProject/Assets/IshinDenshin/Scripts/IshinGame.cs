@@ -19,8 +19,8 @@ namespace IshinDenshin
         const float WideW = 1240f;    // 横長（パソコン）の幅
         const float JoinTimeout = 15f;
         const float PadSize = 580f;
-        const float PadSizeWide = 460f;
-        static readonly string[] PenColors = { "#2b2b2b", "#e5484d", "#3b82f6", "#22a06b", "#f59e0b", "#8b5cf6" };
+        const float PadSizeWide = 500f;
+        static readonly string[] PenColors = { "#2b2b2b", "#e5484d", "#3b82f6", "#22a06b", "#f59e0b", "#8b5cf6", "#8b5a2b", "#ff8fb1", "#38bdf8", "#a3e635", "#facc15", "#9ca3af" };
         static readonly string[] ModeIds = { Modes.Random, Modes.Host, Modes.Bring };
 
         static IshinGame instance;
@@ -64,7 +64,8 @@ namespace IshinDenshin
         readonly List<(GridLayoutGroup g, float pad)> answerGrids = new List<(GridLayoutGroup, float)>();
         LayoutElement padRowLE;
         RectTransform settingsRoot;
-        UIKit.Btn btnBgm, btnSe, btnGrid;
+        UIKit.Btn btnBgm, btnSe, btnGrid, btnTheme;
+        Image bgImg, topBarImg;
         int lastTickSec = -1;
 
         class Scr { public GameObject go; public RectTransform content; public ScrollRect scroll; public bool wideOK; }
@@ -211,12 +212,47 @@ namespace IshinDenshin
             }
         }
 
+        // Ctrl+Z で戻す、Ctrl+Y（Ctrl+Shift+Z）でやり直し
+        bool legacyKeysBad;
+        static bool NewKey(string prop, string state)
+        {
+            try
+            {
+                var t = Type.GetType("UnityEngine.InputSystem.Keyboard, Unity.InputSystem");
+                if (t == null) return false;
+                var cur = t.GetProperty("current").GetValue(null, null);
+                if (cur == null) return false;
+                var key = t.GetProperty(prop).GetValue(cur, null);
+                return (bool)key.GetType().GetProperty(state).GetValue(key, null);
+            }
+            catch (Exception) { return false; }
+        }
+        bool Key(KeyCode k, string newProp, bool down)
+        {
+            if (!legacyKeysBad)
+            {
+                try { return down ? Input.GetKeyDown(k) : Input.GetKey(k); }
+                catch (Exception) { legacyKeysBad = true; }
+            }
+            return NewKey(newProp, down ? "wasPressedThisFrame" : "isPressed");
+        }
+        void HandleShortcuts()
+        {
+            if (pad == null || current != sAnswer || !pad.isActiveAndEnabled || !pad.gameObject.activeInHierarchy) return;
+            bool ctrl = Key(KeyCode.LeftControl, "ctrlKey", false) || Key(KeyCode.RightControl, "ctrlKey", false) || Key(KeyCode.LeftCommand, "leftMetaKey", false);
+            if (!ctrl) return;
+            bool shift = Key(KeyCode.LeftShift, "shiftKey", false);
+            if (Key(KeyCode.Z, "zKey", true)) { if (shift) pad.Redo(); else pad.Undo(); }
+            else if (Key(KeyCode.Y, "yKey", true)) pad.Redo();
+        }
+
         // ============================================================
         //  毎フレーム
         // ============================================================
         void Update()
         {
             UpdateLayout();
+            HandleShortcuts();
 
             // ブラウザからの通知
             if (NetBridge.Available)
@@ -971,6 +1007,7 @@ namespace IshinDenshin
             UIKit.LE(row, 70);
             UIKit.Avatar(row.transform, p.name, idx, 46);
             var nm = UIKit.Label(row.transform, p.name + (withScore && !p.connected ? "（切断）" : ""), 30, UIKit.Ink, TextAnchor.MiddleLeft);
+            nm.horizontalOverflow = HorizontalWrapMode.Overflow;
             UIKit.LE(nm, -1, -1, -1, 1);
             if (!withScore)
             {
@@ -1139,7 +1176,7 @@ namespace IshinDenshin
             if (w)
             {
                 // 横長（パソコン）：高さを基準に拡大縮小
-                scaler.referenceResolution = new Vector2(WideW, 1000);
+                scaler.referenceResolution = new Vector2(WideW, 860);
                 scaler.matchWidthOrHeight = 1f;
             }
             else
@@ -1214,6 +1251,7 @@ namespace IshinDenshin
             cgo.AddComponent<GraphicRaycaster>();
 
             var bg = UIKit.Img(cgo.transform, "Background", UIKit.Bg);
+            bgImg = bg;
             UIKit.Stretch(bg.rectTransform);
             bg.raycastTarget = false;
 
@@ -1244,6 +1282,7 @@ namespace IshinDenshin
         {
             var bar = UIKit.Img(safeRoot, "TopBar", UIKit.Alpha(UIKit.Bg, 0.96f));
             topBar = bar.gameObject;
+            topBarImg = bar;
             var rt = bar.rectTransform;
             rt.anchorMin = new Vector2(0, 1); rt.anchorMax = new Vector2(1, 1); rt.pivot = new Vector2(0.5f, 1);
             rt.sizeDelta = new Vector2(0, 88); rt.anchoredPosition = Vector2.zero;
@@ -1270,8 +1309,9 @@ namespace IshinDenshin
             UIKit.Stretch(rt);
             var sr = rt.gameObject.AddComponent<ScrollRect>();
             sr.horizontal = false;
-            sr.scrollSensitivity = 40;
-            sr.movementType = ScrollRect.MovementType.Elastic;
+            sr.scrollSensitivity = 18;                          // 速く動きすぎて酔わないように
+            sr.movementType = ScrollRect.MovementType.Clamped;  // ゴムのようなバウンドなし
+            sr.inertia = false;
             var vp = UIKit.Img(rt, "Viewport", new Color(1, 1, 1, 0));
             UIKit.Stretch(vp.rectTransform);
             vp.gameObject.AddComponent<RectMask2D>();
@@ -1416,10 +1456,10 @@ namespace IshinDenshin
             colL.GetComponentInParent<Flip>().OnApply += w => how.SetParent(w ? colL : colR, false);
             UIKit.Label(how, "あそびかた", 28, UIKit.Ink, TextAnchor.MiddleLeft);
             UIKit.Label(how,
-                "1. ホストが部屋を作って、部屋コードを友だちに伝えます。\n" +
-                "2. お題が出たら、制限時間内に手書きか文字で答えます。ほかの人の答えは見えません。\n" +
-                "3. 全員の答えを同時に公開。そろったかどうか、ホストが「成功」「失敗」を判定します。\n" +
-                "4. 成功で1点。全員成功ならみんなにボーナス2点！\n" +
+                "①ホストが部屋を作って、部屋コードを友だちに伝えます。\n" +
+                "②お題が出たら、制限時間内に手書きか文字で答えます。ほかの人の答えは見えません。\n" +
+                "③全員の答えを同時に公開。そろったかどうか、ホストが「成功」「失敗」を判定します。\n" +
+                "④成功で1点。全員成功ならみんなにボーナス2点！\n" +
                 "お題の出し方は「ランダム」「ホストが出す」「みんなで持ち寄り」から選べます。",
                 24, UIKit.Muted, TextAnchor.UpperLeft);
         }
@@ -1740,17 +1780,24 @@ namespace IshinDenshin
             pad.ShowGrid = Sfx.GridOn;   // 方眼は絵の下に敷く（DrawPad 側で描く）
 
             var colors = UIKit.Rect("Colors", drawArea);
-            UIKit.HL(colors, 0, 14, TextAnchor.MiddleCenter, false);
-            UIKit.LE(colors, 64);
+            UIKit.VL(colors, 0, 8);
+            UIKit.LE(colors, 144);
+            RectTransform colorRow = null;
             for (int i = 0; i < PenColors.Length; i++)
             {
                 int idx = i;
-                var ring = UIKit.Img(colors, "Ring", new Color(0, 0, 0, 0), UIKit.Circle);
+                if (i % 6 == 0)
+                {
+                    colorRow = UIKit.Rect("ColorRow", colors);
+                    UIKit.HL(colorRow, 0, 14, TextAnchor.MiddleCenter, false);
+                    UIKit.LE(colorRow, 68);
+                }
+                var ring = UIKit.Img(colorRow, "Ring", new Color(0, 0, 0, 0), UIKit.Circle);
                 ring.type = Image.Type.Simple;
-                UIKit.LE(ring, 60, 60, 60, 0);
+                UIKit.LE(ring, 68, 68, 68, 0);
                 var dot = UIKit.Img(ring.transform, "Dot", StrokeRenderer.ParseColor(PenColors[i]), UIKit.Circle);
                 dot.type = Image.Type.Simple;
-                UIKit.Stretch(dot.rectTransform, 6, 6, 6, 6);
+                UIKit.Stretch(dot.rectTransform, 7, 7, 7, 7);
                 var b = ring.gameObject.AddComponent<Button>();
                 b.targetGraphic = dot;
                 b.onClick.AddListener(() => SetPenColor(idx));
@@ -1882,6 +1929,7 @@ namespace IshinDenshin
             btnBgm = UIKit.Button(box.transform, "", UIKit.Cream, UIKit.Ink, 30, 84, () => { Sfx.BgmOn = !Sfx.BgmOn; Sfx.Toggle(); RefreshSettings(); }, false, 1.8f);
             btnSe = UIKit.Button(box.transform, "", UIKit.Cream, UIKit.Ink, 30, 84, () => { Sfx.SeOn = !Sfx.SeOn; Sfx.Toggle(); RefreshSettings(); }, false, 1.8f);
             btnGrid = UIKit.Button(box.transform, "", UIKit.Cream, UIKit.Ink, 30, 84, () => { Sfx.GridOn = !Sfx.GridOn; if (pad != null) pad.ShowGrid = Sfx.GridOn; RefreshSettings(); }, false, 1.8f);
+            btnTheme = UIKit.Button(box.transform, "", UIKit.Cream, UIKit.Ink, 30, 84, () => { Theme = (Theme + 1) % ThemeNames.Length; Sfx.Toggle(); ApplyTheme(); RefreshSettings(); }, false, 1.8f);
             UIKit.Button(box.transform, "とじる", Color.white, UIKit.Ink, 30, 84, () => settingsRoot.gameObject.SetActive(false), false, 1.8f);
             dim.gameObject.SetActive(false);
             RefreshSettings();
@@ -1900,10 +1948,27 @@ namespace IshinDenshin
             btnBgm.Text = "BGM（音楽）：" + (Sfx.BgmOn ? "ON" : "OFF"); StyleChoice(btnBgm, Sfx.BgmOn);
             btnSe.Text = "効果音：" + (Sfx.SeOn ? "ON" : "OFF"); StyleChoice(btnSe, Sfx.SeOn);
             btnGrid.Text = "手書きの方眼：" + (Sfx.GridOn ? "ON" : "OFF"); StyleChoice(btnGrid, Sfx.GridOn);
+            if (btnTheme != null) btnTheme.Text = "はいけい：" + ThemeNames[Theme];
+        }
+
+        static readonly string[] ThemeNames = { "あさ", "ゆうやけ", "みどり", "そら" };
+        static readonly Color[] ThemeColors = { new Color(1f, 0.965f, 0.925f), new Color(1f, 0.89f, 0.82f), new Color(0.90f, 0.96f, 0.88f), new Color(0.89f, 0.94f, 0.985f) };
+        static int Theme
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("ishin_theme", 0), 0, ThemeNames.Length - 1); }
+            set { PlayerPrefs.SetInt("ishin_theme", value); PlayerPrefs.Save(); }
+        }
+        void ApplyTheme()
+        {
+            var c = ThemeColors[Theme];
+            if (bgImg != null) bgImg.color = c;
+            if (topBarImg != null) topBarImg.color = UIKit.Alpha(c, 0.96f);
+            if (Camera.main != null) Camera.main.backgroundColor = c;
         }
 
         void ApplySettings()
         {
+            ApplyTheme();
             RefreshSettings();
             if (pad != null) pad.ShowGrid = Sfx.GridOn;
         }
@@ -1960,7 +2025,7 @@ namespace IshinDenshin
             var psr = UIKit.Rect("Scroll", pbox.transform);
             UIKit.Stretch(psr, 20, 20, 96, 110);
             var scroll = psr.gameObject.AddComponent<ScrollRect>();
-            scroll.horizontal = false; scroll.scrollSensitivity = 40;
+            scroll.horizontal = false; scroll.scrollSensitivity = 18; scroll.movementType = ScrollRect.MovementType.Clamped; scroll.inertia = false;
             var pvp = UIKit.Img(psr, "Viewport", new Color(1, 1, 1, 0));
             UIKit.Stretch(pvp.rectTransform);
             pvp.gameObject.AddComponent<RectMask2D>();

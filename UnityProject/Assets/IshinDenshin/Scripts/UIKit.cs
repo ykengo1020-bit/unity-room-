@@ -209,22 +209,69 @@ namespace IshinDenshin
             return new Btn { button = b, bg = img, label = t, border = border };
         }
 
+        /// <summary>どうぶつ風のアイコン（番号ごとに顔が変わる）。</summary>
         public static Image Avatar(Transform parent, string name, int index, float size)
         {
             // 枠（固定サイズ）の中に丸を置く。行の高さに引き伸ばされて楕円になるのを防ぐ。
             var wrap = Rect("AvatarWrap", parent);
             LE(wrap, size, size, size, 0);
             wrap.GetComponent<LayoutElement>().minWidth = size;
-            var img = Img(wrap, "Avatar", AvatarColors[((index % AvatarColors.Length) + AvatarColors.Length) % AvatarColors.Length], Circle);
+            int k = ((index % AvatarColors.Length) + AvatarColors.Length) % AvatarColors.Length;
+            int kind = k % 6;
+            float d = size * 0.8f;                       // 顔の大きさ
+            Color baseC = AvatarColors[k];
+            Color dark = new Color(0.24f, 0.18f, 0.16f);
+            Color earC = kind == 4 ? dark : Color.Lerp(baseC, dark, 0.18f);
+            // 耳（顔より先に作って後ろへ）
+            if (kind == 1)       // うさぎ：長い耳
+            {
+                Blob(wrap, earC, new Vector2(-d * 0.22f, d * 0.52f), new Vector2(d * 0.26f, d * 0.62f));
+                Blob(wrap, earC, new Vector2(d * 0.22f, d * 0.52f), new Vector2(d * 0.26f, d * 0.62f));
+            }
+            else if (kind == 3)  // いぬ：たれ耳
+            {
+                Blob(wrap, earC, new Vector2(-d * 0.5f, d * 0.12f), new Vector2(d * 0.26f, d * 0.5f));
+                Blob(wrap, earC, new Vector2(d * 0.5f, d * 0.12f), new Vector2(d * 0.26f, d * 0.5f));
+            }
+            else if (kind != 5)  // くま・ねこ・パンダ：まるい耳
+            {
+                float ex = kind == 2 ? 0.34f : 0.4f;
+                float es = kind == 2 ? 0.3f : 0.32f;
+                Blob(wrap, earC, new Vector2(-d * ex, d * 0.42f), new Vector2(d * es, d * es));
+                Blob(wrap, earC, new Vector2(d * ex, d * 0.42f), new Vector2(d * es, d * es));
+            }
+            var img = Img(wrap, "Avatar", kind == 4 ? new Color(0.97f, 0.97f, 0.97f) : baseC, Circle);
             img.type = Image.Type.Simple;
             img.preserveAspect = true;
             var r = img.rectTransform;
             r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
-            r.sizeDelta = new Vector2(size, size);
-            r.anchoredPosition = Vector2.zero;
-            var t = Label(img.transform, string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1), Mathf.RoundToInt(size * 0.5f), Color.white);
-            Stretch(t.rectTransform);
+            r.sizeDelta = new Vector2(d, d);
+            r.anchoredPosition = new Vector2(0, -size * 0.04f);
+            // 顔
+            if (kind == 4)       // パンダ：目のまわり
+            {
+                Blob(img.rectTransform, dark, new Vector2(-d * 0.22f, d * 0.06f), new Vector2(d * 0.22f, d * 0.28f));
+                Blob(img.rectTransform, dark, new Vector2(d * 0.22f, d * 0.06f), new Vector2(d * 0.22f, d * 0.28f));
+            }
+            Color eye = kind == 4 ? Color.white : dark;
+            Blob(img.rectTransform, kind == 4 ? Color.white : dark, new Vector2(-d * 0.2f, d * 0.06f), new Vector2(d * 0.1f, d * 0.12f));
+            Blob(img.rectTransform, kind == 4 ? Color.white : dark, new Vector2(d * 0.2f, d * 0.06f), new Vector2(d * 0.1f, d * 0.12f));
+            if (kind == 5)       // ひよこ：くちばし
+                Blob(img.rectTransform, new Color(1f, 0.55f, 0.1f), new Vector2(0, -d * 0.12f), new Vector2(d * 0.2f, d * 0.12f));
+            else
+                Blob(img.rectTransform, dark, new Vector2(0, -d * 0.14f), new Vector2(d * 0.14f, d * 0.09f));
             return img;
+        }
+
+        static void Blob(Transform parent, Color c, Vector2 pos, Vector2 sz)
+        {
+            var i = Img(parent, "Part", c, Circle);
+            i.type = Image.Type.Simple;
+            i.raycastTarget = false;
+            var r = i.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+            r.sizeDelta = sz;
+            r.anchoredPosition = pos;
         }
 
         public static void ClearChildren(Transform t)
