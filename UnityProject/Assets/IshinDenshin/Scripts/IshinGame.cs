@@ -158,6 +158,9 @@ namespace IshinDenshin
             instance = this;
             Application.targetFrameRate = 60;
             Application.runInBackground = true;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebGLInput.captureAllKeyboardInput = false;   // 名前入力のHTML入力欄にキーが届くように
+#endif
             clientId = "u" + RandStr(10, "abcdefghijklmnopqrstuvwxyz0123456789");
             PlayerPrefs.DeleteKey("ishin_name");   // 名前は保存しない（前回の名前が出ないように）
             myName = "";
