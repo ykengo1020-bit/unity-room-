@@ -70,23 +70,23 @@
   };
 
   // ---- BGM（8 小節ループ。C → G → Am → F） ----
-  const ROOTS = [48, 43, 45, 41], CHORDS = [[0, 4, 7], [0, 4, 7], [0, 3, 7], [0, 4, 7]], PENT = [0, 2, 4, 7, 9];
+  const ROOTS = [60, 55, 57, 53], CHORDS = [[0, 4, 7], [0, 4, 7], [0, 3, 7], [0, 4, 7]], PENT = [0, 2, 4, 7, 9];
   const MEL = [[4, -1, 2, 3, 4, -1, 2, -1], [3, -1, 1, 2, 3, -1, 4, -1], [2, -1, 0, 1, 2, -1, 1, -1], [3, 4, 3, 2, 1, -1, 0, -1]];
   let nextBar = 0, barIdx = 0, timer = null;
 
   function scheduleBar(t0, bar, lively) {
-    const bpm = lively ? 116 : 88, beat = 60 / bpm, barLen = beat * 4;
+    const bpm = lively ? 128 : 104, beat = 60 / bpm, barLen = beat * 4;
     const ci = bar % 4, root = ROOTS[ci], b = bgmBus;
-    const pv = lively ? 0.05 : 0.065;
+    const pv = lively ? 0.025 : 0.035;
     CHORDS[ci].forEach(iv => tone(b, t0, hz(root + 12 + iv), barLen * 1.02, pv, 'sine', 0.35));
-    soft(b, t0, hz(root), 0.22, barLen / 2);
-    soft(b, t0 + beat * 2, hz(root), 0.16, barLen / 2);
-    if (lively) { soft(b, t0 + beat, hz(root), 0.1, 0.4); soft(b, t0 + beat * 3, hz(root + 7), 0.1, 0.4); }
-    for (let i = 0; i < 8; i++) pluck(b, t0 + i * beat / 2, hz(root + CHORDS[ci][(i % 4 === 3 ? 1 : i % 3)] + 24), lively ? 0.09 : 0.07, 0.4);
+    soft(b, t0, hz(root - 12), 0.16, barLen / 2);
+    soft(b, t0 + beat * 2, hz(root - 12), 0.11, barLen / 2);
+    if (lively) { soft(b, t0 + beat, hz(root - 12), 0.08, 0.4); soft(b, t0 + beat * 3, hz(root - 5), 0.08, 0.4); }
+    for (let i = 0; i < 8; i++) pluck(b, t0 + i * beat / 2, hz(root + CHORDS[ci][(i % 4 === 3 ? 1 : i % 3)] + 12), lively ? 0.12 : 0.1, 0.4);
     for (let i = 0; i < 8; i++) {
-      const m = MEL[ci][i]; if (m < 0) continue; if (!lively && i % 2 === 1) continue;
+      const m = MEL[ci][i]; if (m < 0) continue; 
       const deg = m + (bar >= 4 ? 1 : 0);
-      bell(b, t0 + i * beat / 2, hz(72 + PENT[deg % 5] + (deg >= 5 ? 12 : 0) + (ci === 3 ? -5 : 0)), lively ? 0.1 : 0.08, 0.7);
+      bell(b, t0 + i * beat / 2, hz(79 + PENT[deg % 5] + (deg >= 5 ? 12 : 0) + (ci === 3 ? -5 : 0)), lively ? 0.15 : 0.13, 0.7);
     }
     if (lively) { for (let i = 0; i < 4; i++) kick(b, t0 + i * beat, 0.35); for (let i = 0; i < 8; i++) noise(b, t0 + i * beat / 2, 0.04, i % 2 ? 0.05 : 0.025, 6000); }
     else { kick(b, t0, 0.22); kick(b, t0 + beat * 2, 0.18); for (let i = 1; i < 8; i += 2) noise(b, t0 + i * beat / 2, 0.04, 0.02, 6000); }

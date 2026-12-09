@@ -488,7 +488,7 @@ namespace IshinDenshin
         bool ReadName()
         {
             var n = fName.Value.Trim();
-            if (n.Length == 0) { SetHomeStatus("なまえを入力してください"); return false; }
+            if (n.Length == 0) n = "ゲスト" + UnityEngine.Random.Range(10, 100);   // 名前なしでもゲストで参加できる
             if (n.Length > 10) n = n.Substring(0, 10);
             myName = n;
             return true;
@@ -1387,7 +1387,7 @@ namespace IshinDenshin
 
             var card = UIKit.Card(colR);
             UIKit.Label(card, "なまえ", 24, UIKit.Muted, TextAnchor.MiddleLeft);
-            fName = MakeField(card, "なまえを入力（10文字まで）", "ここをタップして入力", 10, 34, 90, null);
+            fName = MakeField(card, "なまえを入力（10文字まで・空欄ならゲスト）", "タップして入力（空欄ならゲスト）", 10, 32, 90, null);
             fName.Set(myName, false);
             UIKit.Button(card, "部屋を作る（ホスト）", UIKit.Coral, Color.white, 34, 96, () =>
             {

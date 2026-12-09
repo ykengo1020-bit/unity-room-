@@ -1238,8 +1238,8 @@ function leave() {
   ]);
 }
 function readName() {
-  const n = $('#in-name').value.trim().slice(0, 10);
-  if (!n) { setHomeStatus('なまえを入力してください'); $('#in-name').focus(); return null; }
+  let n = $('#in-name').value.trim().slice(0, 10);
+  if (!n) n = 'ゲスト' + (10 + Math.floor(Math.random() * 90));   // 名前なしでもゲストで参加できる
   store.setL('name', n);
   return n;
 }

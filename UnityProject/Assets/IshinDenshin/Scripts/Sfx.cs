@@ -75,7 +75,7 @@ namespace IshinDenshin
             });
 
             // 2 曲：ゆったり（ホーム・待機・結果）／ すこし軽快（回答中）
-            bgmA.clip = Track(88, 8, false);
+            bgmA.clip = Track(104, 8, false);
             bgmA.Play();
             StartCoroutine(MakeLively());   // 起動が重くならないよう、もう 1 曲は少しあとに作る
         }
@@ -83,7 +83,7 @@ namespace IshinDenshin
         System.Collections.IEnumerator MakeLively()
         {
             yield return null;
-            bgmB.clip = Track(116, 8, true);
+            bgmB.clip = Track(128, 8, true);
             bgmB.Play();
         }
 
@@ -242,7 +242,7 @@ namespace IshinDenshin
             float beat = 60f / bpm, barLen = beat * 4f;
             float total = barLen * bars;
             var buf = new float[Mathf.RoundToInt(total * SR)];
-            int[] roots = { 48, 43, 45, 41 };                       // C G Am F（低め）
+            int[] roots = { 60, 55, 57, 53 };                       // C G Am F（明るい高さ）
             int[][] chords = { new[] { 0, 4, 7 }, new[] { 0, 4, 7 }, new[] { 0, 3, 7 }, new[] { 0, 4, 7 } };
             int[] pent = { 0, 2, 4, 7, 9 };                          // ペンタトニック
             // メロディ（和音ごとのスケール度数。-1 は休み）
@@ -259,37 +259,37 @@ namespace IshinDenshin
                 int ci = bar % 4;
                 int root = roots[ci];
                 // パッド
-                foreach (var iv in chords[ci]) Pad(buf, t0, barLen * 1.02f, Hz(root + 12 + iv), lively ? 0.05f : 0.07f, true);
+                foreach (var iv in chords[ci]) Pad(buf, t0, barLen * 1.02f, Hz(root + 12 + iv), lively ? 0.025f : 0.035f, true);
                 // ベース
-                Soft(buf, t0, Hz(root - 12 + 12), 0.30f, 2.2f, true);
-                Soft(buf, t0 + beat * 2f, Hz(root), 0.22f, 2.5f, true);
-                if (lively) { Soft(buf, t0 + beat * 1f, Hz(root), 0.14f, 3f, true); Soft(buf, t0 + beat * 3f, Hz(root + 7), 0.14f, 3f, true); }
+                Soft(buf, t0, Hz(root - 12), 0.20f, 2.2f, true);
+                Soft(buf, t0 + beat * 2f, Hz(root - 12), 0.14f, 2.5f, true);
+                if (lively) { Soft(buf, t0 + beat * 1f, Hz(root - 12), 0.10f, 3f, true); Soft(buf, t0 + beat * 3f, Hz(root - 5), 0.10f, 3f, true); }
                 // アルペジオ（8 分音符）
                 for (int i = 0; i < 8; i++)
                 {
-                    int iv = chords[ci][(i % 4 == 3 ? 1 : i % 3)] + 24;
-                    Pluck(buf, t0 + i * beat * 0.5f, Hz(root + iv), lively ? 0.16f : 0.12f, 5.5f, true);
+                    int iv = chords[ci][(i % 4 == 3 ? 1 : i % 3)] + 12;
+                    Pluck(buf, t0 + i * beat * 0.5f, Hz(root + iv), lively ? 0.20f : 0.16f, 6.5f, true);
                 }
                 // メロディ（後半 4 小節はオクターブ上でちょっと変化）
                 var m = mel[ci];
                 for (int i = 0; i < 8; i++)
                 {
                     if (m[i] < 0) continue;
-                    if (!lively && (i % 2 == 1)) continue;
+                    
                     int deg = m[i] + (bar >= 4 ? 1 : 0);
-                    int note = 72 + pent[deg % 5] + (deg >= 5 ? 12 : 0) + (ci == 3 ? -5 : 0);
-                    Bell(buf, t0 + i * beat * 0.5f, Hz(note), lively ? 0.16f : 0.13f, 4f, true);
+                    int note = 79 + pent[deg % 5] + (deg >= 5 ? 12 : 0) + (ci == 3 ? -5 : 0);
+                    Bell(buf, t0 + i * beat * 0.5f, Hz(note), lively ? 0.26f : 0.22f, 3.5f, true);
                 }
                 // リズム
                 if (lively)
                 {
-                    for (int i = 0; i < 4; i++) Kick(buf, t0 + i * beat, 0.5f, true);
-                    for (int i = 0; i < 8; i++) Hat(buf, t0 + i * beat * 0.5f + (i % 2 == 1 ? 0 : 0), i % 2 == 1 ? 0.12f : 0.06f, true);
+                    for (int i = 0; i < 4; i++) Kick(buf, t0 + i * beat, 0.32f, true);
+                    for (int i = 0; i < 8; i++) Hat(buf, t0 + i * beat * 0.5f + (i % 2 == 1 ? 0 : 0), i % 2 == 1 ? 0.2f : 0.1f, true);
                 }
                 else
                 {
-                    Kick(buf, t0, 0.35f, true); Kick(buf, t0 + beat * 2f, 0.28f, true);
-                    for (int i = 1; i < 8; i += 2) Hat(buf, t0 + i * beat * 0.5f, 0.05f, true);
+                    Kick(buf, t0, 0.25f, true); Kick(buf, t0 + beat * 2f, 0.2f, true);
+                    for (int i = 0; i < 8; i++) Hat(buf, t0 + i * beat * 0.5f, i % 2 == 1 ? 0.13f : 0.06f, true);
                 }
             }
             // 全体を整える
