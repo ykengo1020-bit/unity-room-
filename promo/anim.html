@@ -1,0 +1,135 @@
+<!doctype html><meta charset=utf-8>
+<style>
+@font-face{font-family:"IF";src:url("IshinFont.ttf")}
+html,body{margin:0;background:#fff}
+</style>
+<canvas id=c width=640 height=640></canvas>
+<script>
+const W=640,H=640, c=document.getElementById('c'), ctx=c.getContext('2d');
+const INK='#2b2622', PAPER='#f7f1e3', CARD='#fffdf6', RED='#e5483c', TEAL='#2a9d8f', COR='#ff6f61', YEL='#f3c13a', BOARD='#d6b583';
+const TAU=Math.PI*2;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+const prog=(t,a,b)=>clamp((t-a)/(b-a),0,1);
+function hash(i,j){const s=Math.sin(i*127.1+j*311.7)*43758.5453;return s-Math.floor(s);}
+let J=0;                                   // ゆらぎのコマ（8コマ/秒で揺れる）
+const wob=(i,amp)=>{const k=i/5,a=Math.floor(k),f=k-a,u=f*f*(3-2*f);return ((hash(a,J)*(1-u)+hash(a+1,J)*u)-.5)*2*amp;};
+
+// ---- りんごの線（単位円） ----
+function body(){const p=[];for(let k=0;k<=72;k++){const a=k/72*TAU, d=Math.min(a,TAU-a);
+  p.push([Math.sin(a)*(1+.1*Math.cos(a)), -Math.cos(a)*.95+.22*Math.exp(-d*d*9)]);}return p;}
+const BODY=body();
+const STEM=[[0.02,-.72],[0.05,-.9],[0.1,-1.05],[0.16,-1.18]];
+const LEAF=[[0.1,-.98],[0.3,-1.2],[0.55,-1.22],[0.72,-1.1],[0.52,-.92],[0.3,-.9],[0.1,-.98]];
+const HI=[[-.55,-.45],[-.6,-.2],[-.52,.05]];
+
+function partial(pts,f){ if(f>=1)return {pts,tip:pts[pts.length-1]}; if(f<=0)return {pts:[],tip:pts[0]};
+  let L=0;const seg=[];for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(d);L+=d;}
+  let t=L*f,out=[pts[0]];for(let i=1;i<pts.length;i++){ if(t>=seg[i-1]){out.push(pts[i]);t-=seg[i-1];} else {const r=t/seg[i-1];out.push([pts[i-1][0]+(pts[i][0]-pts[i-1][0])*r,pts[i-1][1]+(pts[i][1]-pts[i-1][1])*r]);break;}}
+  return {pts:out,tip:out[out.length-1]};}
+
+function tf(p,o){const x=p[0]*o.s, y=p[1]*o.s, cs=Math.cos(o.r), sn=Math.sin(o.r);return [o.x+x*cs-y*sn, o.y+x*sn+y*cs];}
+function stroke(pts,o,w,col,seed){ if(pts.length<2)return; ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();pts.forEach((p,i)=>{const q=tf(p,o);const x=q[0]+wob(seed+i,1.5), y=q[1]+wob(seed+i+977,1.5);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+
+// 1人分の絵を、進み具合 f(0..1) だけ描く。戻り値はえんぴつの先
+function drawApple(o,f,seed){
+  let tip=tf([0,-.9],o);
+  const a=prog(f,0,.42), b=prog(f,.42,.5), l=prog(f,.5,.64), h=prog(f,.64,1);
+  // 色ぬり（ななめの線）— りんごの内側だけ
+  if(h>0){ctx.save();ctx.beginPath();BODY.forEach((p,i)=>{const q=tf(p,o);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();ctx.clip();
+    const n=Math.ceil(16*h);ctx.strokeStyle=RED;ctx.lineWidth=7;ctx.lineCap='round';
+    for(let i=0;i<n;i++){const t=-1.3+i*.17;const p1=tf([t-.9,-1.0],o),p2=tf([t+.5,1.0],o);
+      const part=(i===n-1)?(16*h-i):1;ctx.beginPath();ctx.moveTo(p1[0]+wob(seed+300+i,1.5),p1[1]+wob(seed+340+i,1.5));
+      ctx.lineTo(p1[0]+(p2[0]-p1[0])*part+wob(seed+380+i,1.5),p1[1]+(p2[1]-p1[1])*part);ctx.stroke();
+      if(i===n-1)tip=[p1[0]+(p2[0]-p1[0])*part,p1[1]+(p2[1]-p1[1])*part];}
+    ctx.restore();}
+  const pb=partial(BODY,a);stroke(pb.pts,o,5,INK,seed);if(a>0&&a<1)tip=tf(pb.tip,o);
+  if(b>0){const ps=partial(STEM,b);stroke(ps.pts,o,5,INK,seed+100);if(b<1)tip=tf(ps.tip,o);}
+  if(l>0){const pl=partial(LEAF,l);stroke(pl.pts,o,4.5,INK,seed+150);
+    if(l>=1){ctx.save();ctx.beginPath();LEAF.forEach((p,i)=>{const q=tf(p,o);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();ctx.fillStyle=TEAL;ctx.globalAlpha=.9;ctx.fill();ctx.restore();stroke(LEAF,o,4.5,INK,seed+150);}
+    else tip=tf(pl.tip,o);}
+  if(h>.6){stroke(HI,o,5,'#fff',seed+200);}
+  return tip;
+}
+
+function pencil(tip,ang){ctx.save();ctx.translate(tip[0],tip[1]);ctx.rotate(ang);
+  ctx.fillStyle=YEL;ctx.strokeStyle=INK;ctx.lineWidth=3;ctx.lineJoin='round';
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-7,-14);ctx.lineTo(-7,-62);ctx.lineTo(7,-62);ctx.lineTo(7,-14);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle='#f0a5a0';ctx.fillRect(-7,-62,14,-0);ctx.beginPath();ctx.moveTo(-7,-62);ctx.lineTo(7,-62);ctx.lineTo(7,-74);ctx.lineTo(-7,-74);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle=INK;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-3.5,-7);ctx.lineTo(3.5,-7);ctx.closePath();ctx.fill();ctx.restore();}
+
+function text(s,x,y,size,col,rot,align){ctx.save();ctx.translate(x,y);ctx.rotate(rot||0);ctx.font='900 '+size+'px IF';ctx.textAlign=align||'center';ctx.textBaseline='middle';ctx.fillStyle=col;ctx.fillText(s,0,0);ctx.restore();}
+
+function card(x,y,w,h,rot,seed){ctx.save();ctx.translate(x,y);ctx.rotate(rot);
+  ctx.fillStyle=INK;rr(-w/2+6,-h/2+6,w,h,10);ctx.fill();               // 平べったい影
+  ctx.fillStyle=CARD;ctx.strokeStyle=INK;ctx.lineWidth=4;rr(-w/2,-h/2,w,h,10);ctx.fill();ctx.stroke();ctx.restore();}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+
+function head(x,y,col,look,happy,t){ctx.save();ctx.translate(x,y+(happy?Math.sin(t*14)*-3:0));
+  ctx.fillStyle=col;ctx.strokeStyle=INK;ctx.lineWidth=4.5;ctx.beginPath();
+  for(let k=0;k<=24;k++){const a=k/24*TAU;const r=27+wob(k+40,1);const px=Math.cos(a)*r,py=Math.sin(a)*r;k?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle=INK;const ey=look>0?5:-2;ctx.beginPath();ctx.arc(-9,ey,3.6,0,TAU);ctx.arc(9,ey,3.6,0,TAU);ctx.fill();
+  ctx.strokeStyle=INK;ctx.lineWidth=3.5;ctx.lineCap='round';ctx.beginPath();
+  if(happy){ctx.arc(0,6,10,.15*Math.PI,.85*Math.PI);ctx.stroke();ctx.fillStyle='rgba(255,255,255,.55)';ctx.beginPath();ctx.arc(-17,9,4.5,0,TAU);ctx.arc(17,9,4.5,0,TAU);ctx.fill();}
+  else{ctx.moveTo(-5,13);ctx.lineTo(5,13);ctx.stroke();}
+  ctx.restore();}
+
+function heart(x,y,s,fill){ctx.save();ctx.translate(x,y);ctx.scale(s,s);ctx.beginPath();
+  ctx.moveTo(0,28);ctx.bezierCurveTo(-34,6,-30,-26,-12,-26);ctx.bezierCurveTo(-4,-26,0,-20,0,-15);ctx.bezierCurveTo(0,-20,4,-26,12,-26);ctx.bezierCurveTo(30,-26,34,6,0,28);ctx.closePath();
+  ctx.fillStyle=fill;ctx.fill();ctx.lineWidth=5/s;ctx.strokeStyle=INK;ctx.lineJoin='round';ctx.stroke();ctx.restore();}
+
+const DUR=7.2;
+function frame(t){
+  J=Math.floor(t*8);
+  ctx.fillStyle=PAPER;ctx.fillRect(0,0,W,H);
+  // 紙のざらざら（点）
+  ctx.fillStyle='rgba(120,100,70,.10)';for(let i=0;i<70;i++){ctx.fillRect(hash(i,1)*W,hash(i,2)*H,2,2);}
+  text('以心伝心',320,58,58,INK,-.02);
+  ctx.save();ctx.translate(0,120);
+  // お題ふだ
+  const ty=30;   // 最初のコマからタイトルに重ならない位置に置く（サムネイルにも使われるため）
+  ctx.save();ctx.translate(320,ty);ctx.rotate(-.025);
+  ctx.fillStyle=INK;rr(-190+5,-26+5,380,52,8);ctx.fill();ctx.fillStyle=YEL;ctx.strokeStyle=INK;ctx.lineWidth=4;rr(-190,-26,380,52,8);ctx.fill();ctx.stroke();
+  ctx.restore();text('お題：すきな くだものは？',320,ty+2,25,INK,-.025);
+
+  const LX=170,RX=470,CY=250;
+  const fL=prog(t,.9,3.6), fR=prog(t,1.05,3.9);
+  const happy=t>4.4, look=(t<3.9)?1:-1;
+  // 顔
+  head(LX,118,COR,look,happy,t);head(RX,118,TEAL,look,happy,t);
+  // カード
+  card(LX,CY,210,176,-.03);card(RX,CY,210,176,.025);
+  // 絵
+  const oL={x:LX+2,y:CY+8,s:58,r:-.06}, oR={x:RX-3,y:CY+6,s:55,r:.05};
+  const tL=drawApple(oL,fL,10), tR=drawApple(oR,fR,500);
+  if(fL<1&&fL>0)pencil(tL,.55);
+  if(fR<1&&fR>0)pencil(tR,.5);
+
+  // ついたて（見えない！）
+  const fall=ease(prog(t,4.15,4.7));
+  if(fall<1){ctx.save();ctx.translate(320,372);ctx.rotate(fall*1.45*(1));ctx.globalAlpha=1-fall*.9;
+    ctx.fillStyle=INK;ctx.fillRect(-34+5,-300+5,68,300);ctx.fillStyle=BOARD;ctx.strokeStyle=INK;ctx.lineWidth=4;ctx.fillRect(-34,-300,68,300);ctx.strokeRect(-34,-300,68,300);
+    ctx.restore();
+    if(t<4.7)for(let i=0;i<3;i++){text('ない',320,200+i*0,1,'rgba(0,0,0,0)');}
+    if(fall<.3){text('ひ',320,214,26,INK,0);text('み',320,244,26,INK,0);text('つ',320,274,26,INK,0);}}
+  // せーの！
+  const sp=prog(t,3.5,3.7);
+  if(t>3.5&&t<4.6){const s=.7+.3*Math.min(1,sp*1.6);ctx.save();ctx.translate(320,52+0);ctx.restore();
+    ctx.save();ctx.translate(320,176);ctx.scale(s,s);ctx.rotate(-.05);ctx.fillStyle='#fff';ctx.strokeStyle=INK;ctx.lineWidth=4.5;rr(-62,-26,124,52,24);ctx.fill();ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-8,26);ctx.lineTo(0,40);ctx.lineTo(8,26);ctx.fillStyle='#fff';ctx.fill();ctx.restore();text('せーの！',320,177,24,INK,-.05);}
+  // ぴったり！ハート
+  const hp=ease(prog(t,4.75,5.15));
+  if(hp>0){const pulse=1+Math.sin(Math.max(0,t-5.15)*9)*.05*(t<6.5?1:0);heart(320,CY-2,hp*1.15*pulse,COR);}
+  // 成功スタンプ
+  const sp2=prog(t,5.25,5.5);
+  if(sp2>0){const s=1+(1-ease(sp2))*1.6;ctx.save();ctx.translate(320,367-4);ctx.rotate(-.07);ctx.scale(s,s);ctx.globalAlpha=Math.min(1,sp2*2);
+    ctx.strokeStyle=RED;ctx.lineWidth=6;ctx.lineJoin='round';rr(-108,-24,216,48,10);ctx.stroke();
+    ctx.restore();ctx.save();ctx.globalAlpha=Math.min(1,sp2*2);text('⭕ 成功！'.replace('⭕ ',''),320,367-4,34,RED,-.07);ctx.restore();
+  }
+  ctx.restore();
+  text('書いて、あいてに あわせよう！',320,590,32,TEAL,.01);
+}
+window.frame=frame;window.DUR=DUR;
+document.fonts.load('900 24px IF').then(()=>{window.ready=true;});
+</script>
