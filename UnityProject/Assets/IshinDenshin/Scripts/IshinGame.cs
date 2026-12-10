@@ -72,7 +72,7 @@ namespace IshinDenshin
         class Scr { public GameObject go; public RectTransform content; public ScrollRect scroll; public bool wideOK; }
         readonly List<Scr> screens = new List<Scr>();
         Scr current;
-        Scr sHome, sLobby, sCollect, sTopic, sAnswer, sReveal, sResult, sFinal, sNote;
+        Scr sHome, sLobby, sCollect, sTopic, sAnswer, sReveal, sResult, sFinal, sNote, sRooms;
 
         class Field
         {
@@ -223,6 +223,7 @@ namespace IshinDenshin
         {
             UpdateLayout();
             UpdateEdit();
+            UpdateHub();
 
             // ブラウザからの通知
             if (NetBridge.Available)
@@ -644,6 +645,7 @@ namespace IshinDenshin
             dialBring.SetValue(host.BringCount, false);
             dialMix.SetValue(host.MixCount, false);
 
+            RefreshPublicButtons();
             btnHostPlays.Text = host.HostPlays ? "ホストも回答する：ON" : "ホストも回答する：OFF（判定だけ）";
             StyleChoice(btnHostPlays, host.HostPlays);
             bool enough = conn >= 2;
@@ -1267,6 +1269,7 @@ namespace IshinDenshin
             sLobby = NewScreen("Lobby", true); BuildLobby(sLobby.content);
             sCollect = NewScreen("Collect"); BuildCollect(sCollect.content);
             sNote = NewScreen("Note"); BuildNote(sNote.content);
+            sRooms = NewScreen("Rooms"); BuildRooms(sRooms.content);
             sTopic = NewScreen("Topic"); BuildTopic(sTopic.content);
             sAnswer = NewScreen("Answer", true); BuildAnswer(sAnswer.content);
             sReveal = NewScreen("Reveal", true); BuildReveal(sReveal.content);
@@ -1480,6 +1483,7 @@ namespace IshinDenshin
             UIKit.Label(card, "なまえ", 24, UIKit.Muted, TextAnchor.MiddleLeft);
             fName = MakeField(card, "なまえを入力（10文字まで・空欄ならゲスト）", "タップして入力（空欄ならゲスト）", 10, 32, 90, null);
             fName.Set(myName, false);
+            btnHomePublic = UIKit.Button(card, "", UIKit.Cream, UIKit.Ink, 24, 72, TogglePublic, false, 1.8f);
             UIKit.Button(card, "部屋を作る（ホスト）", UIKit.Coral, Color.white, 34, 96, () =>
             {
                 if (!ReadName()) return;
@@ -1497,7 +1501,9 @@ namespace IshinDenshin
                 if (!NetBridge.Available) { SetHomeStatus("エディタでは通信できません。WebGL でビルドして試してください。"); return; }
                 StartGuest(code);
             });
+            UIKit.Button(card, "公開部屋をさがす", UIKit.Gold, UIKit.Ink, 30, 86, OpenRooms, false, 1.8f);
             homeStatus = UIKit.Label(card, "", 26, UIKit.CoralD);
+            RefreshPublicButtons();
             UIKit.Button(colR, "お題ノート（自分のお題を作る）", UIKit.Gold, UIKit.Ink, 30, 86, OpenNote, true, 1.6f);
 
             var how = UIKit.Card(colR, 26, 8, UIKit.Cream);
@@ -1590,6 +1596,7 @@ namespace IshinDenshin
             dialTime.Mood = v => TimeMood(v);
 
             var startCard = UIKit.Card(lobbySettings);
+            btnLobbyPublic = UIKit.Button(startCard, "", UIKit.Cream, UIKit.Ink, 24, 72, TogglePublic, false, 1.8f);
             btnHostPlays = UIKit.Button(startCard, "", UIKit.Cream, UIKit.Ink, 28, 76, () => host?.SetHostPlays(!host.HostPlays), false, 1.8f);
             UIKit.Label(startCard, "ホストは遊んでいる間この画面を閉じたり、別のタブ・アプリに切り替えたりしないでください（ホストが部屋を管理しています）。",
                 22, UIKit.Muted, TextAnchor.UpperLeft);
@@ -1655,6 +1662,165 @@ namespace IshinDenshin
             UIKit.Label(collectHost, "全員が出すと自動で始まります。待ちきれないときは締め切れます（足りない分はジャンルのお題で補います）。", 22, UIKit.Muted, TextAnchor.UpperLeft);
             UIKit.Button(collectHost, "締め切って始める", Color.white, UIKit.Ink, 30, 84, () =>
                 ConfirmModal("持ち寄りを締め切って始めますか？", "始める", () => host?.CloseCollect()));
+        }
+
+
+        // ============================================================
+        //  公開部屋（サーバーなし：ゲームを開いている誰かのブラウザが受付係になる）
+        // ============================================================
+        class RoomInfo { public string code, host, mode, phase; public int n, max; }
+        readonly List<RoomInfo> rooms = new List<RoomInfo>();
+        bool hubRunning, hubRegistered;
+        string hubState = "off", hubSig = "";
+        RectTransform roomsList;
+        Text roomsStatus;
+        UIKit.Btn btnHomePublic, btnLobbyPublic;
+
+        void RefreshPublicButtons()
+        {
+            foreach (var b in new[] { btnHomePublic, btnLobbyPublic })
+            {
+                if (b == null) continue;
+                b.Text = PublicRoom ? "公開部屋にする：ON（だれでも入れる）" : "公開部屋にする：OFF（コードの人だけ）";
+                StyleChoice(b, PublicRoom);
+            }
+        }
+
+        void TogglePublic()
+        {
+            PublicRoom = !PublicRoom;
+            Sfx.Toggle();
+            RefreshPublicButtons();
+        }
+
+        void BuildRooms(Transform c)
+        {
+            var head = UIKit.Rect("Head", c);
+            UIKit.HL(head, 0, 12, TextAnchor.MiddleLeft, false);
+            UIKit.LE(head, 70);
+            var back = UIKit.Button(head, "← もどる", Color.white, UIKit.Ink, 26, 64, () => ShowScreen(sHome), false, 2.5f);
+            UIKit.LE(back.bg, 64, 64, 170, 0);
+            var t = UIKit.Label(head, "公開部屋", 40, UIKit.Ink, TextAnchor.MiddleLeft);
+            UIKit.LE(t, -1, -1, -1, 1);
+            UIKit.Label(c, "だれでも入れる部屋の一覧です。入る前に、ホーム画面で名前を入れておくと、その名前で参加できます（空欄ならゲスト）。",
+                24, UIKit.Muted, TextAnchor.UpperLeft);
+            var card = UIKit.Card(c);
+            roomsStatus = Title(card, "部屋をさがしています…", 30);
+            roomsList = UIKit.Rect("List", card);
+            UIKit.VL(roomsList, 0, 12);
+            UIKit.Button(card, "一覧を更新", Color.white, UIKit.Ink, 28, 76, () =>
+            {
+                if (hubRunning) NetBridge.HubSend("{\"t\":\"list\"}");
+                Toast("更新しました");
+            }, false, 1.8f);
+        }
+
+        void OpenRooms()
+        {
+            if (!NetBridge.Available) { SetHomeStatus("エディタでは通信できません。WebGL でビルドして試してください。"); return; }
+            rooms.Clear();
+            ShowScreen(sRooms);
+            RenderRooms();
+        }
+
+        void RenderRooms()
+        {
+            if (roomsList == null) return;
+            UIKit.ClearChildren(roomsList);
+            var list = rooms.Where(r => !(isHost && r.code == roomCode)).OrderByDescending(r => r.n).ToList();
+            roomsStatus.text =
+                hubState == "online" ? (list.Count == 0 ? "いま公開中の部屋はありません" : "公開中の部屋：" + list.Count + "件") :
+                hubState == "off" && hubRunning ? "つながりませんでした。少し待って「一覧を更新」を押してください" :
+                "部屋をさがしています…";
+            foreach (var r in list)
+            {
+                var row = UIKit.Img(roomsList, "Room", UIKit.Cream, UIKit.Round, 1.8f);
+                UIKit.Border(row.transform, UIKit.Line, 1.8f);
+                UIKit.HL(row, 16, 12, TextAnchor.MiddleLeft, false);
+                UIKit.LE(row, 112);
+                var info = UIKit.Rect("Info", row.transform);
+                UIKit.VL(info, 0, 2, TextAnchor.MiddleLeft);
+                UIKit.LE(info, -1, -1, -1, 1);
+                var l1 = UIKit.Label(info, (string.IsNullOrEmpty(r.host) ? "ホスト" : r.host) + " さんの部屋", 28, UIKit.Ink, TextAnchor.MiddleLeft);
+                l1.horizontalOverflow = HorizontalWrapMode.Overflow;
+                var l2 = UIKit.Label(info, r.n + "/" + r.max + "人・" + r.mode + "・" + r.phase, 22, UIKit.Muted, TextAnchor.MiddleLeft);
+                l2.horizontalOverflow = HorizontalWrapMode.Overflow;
+                bool full = r.n >= r.max;
+                var code = r.code;
+                var jb = UIKit.Button(row, full ? "満員" : "参加", UIKit.Teal, Color.white, 28, 76, () => JoinPublic(code), false, 2f);
+                UIKit.LE(jb.bg, 76, 76, 150, 0);
+                jb.Interactable = !full;
+            }
+        }
+
+        void JoinPublic(string code)
+        {
+            if (!ReadName()) return;
+            if (!NetBridge.Available) return;
+            StartGuest(code);
+        }
+
+        // 受付係との連絡。一覧の画面を開いているとき、または公開部屋のホストをしているときだけつなぐ。
+        void UpdateHub()
+        {
+            if (!NetBridge.Available) return;
+            bool hosting = isHost && host != null && view != null && PublicRoom && !ended;
+            bool want = current == sRooms || hosting;
+            if (want && !hubRunning)
+            {
+                if (NetBridge.Ready() == 1) { NetBridge.HubStart(); hubRunning = true; hubState = "connecting"; hubSig = ""; hubRegistered = false; RenderRooms(); }
+            }
+            else if (!want && hubRunning)
+            {
+                NetBridge.HubStop();
+                hubRunning = false; hubRegistered = false; hubSig = ""; hubState = "off";
+                rooms.Clear();
+            }
+            if (!hubRunning) return;
+
+            string m;
+            int guard = 0;
+            bool changed = false;
+            while (guard++ < 50 && (m = NetBridge.HubPoll()) != null)
+            {
+                var d = Json.Obj(Json.Parse(m));
+                if (d == null) continue;
+                var t = Json.Str(d, "t");
+                if (t == "status") { hubState = Json.Str(d, "s"); changed = true; }
+                else if (t == "rooms")
+                {
+                    rooms.Clear();
+                    var arr = Json.Arr(Json.Get(d, "list"));
+                    if (arr != null)
+                        foreach (var o in arr)
+                        {
+                            var r = Json.Obj(o);
+                            if (r == null) continue;
+                            rooms.Add(new RoomInfo { code = Json.Str(r, "code"), host = Json.Str(r, "host"), mode = Json.Str(r, "mode"), phase = Json.Str(r, "phase"), n = Json.Int(r, "n"), max = Json.Int(r, "max", 8) });
+                        }
+                    changed = true;
+                }
+            }
+            if (changed && current == sRooms) RenderRooms();
+
+            if (hosting)
+            {
+                int n = view.players.Count(p => p.connected);
+                var sig = roomCode + "|" + n + "|" + view.phase + "|" + view.mode + "|" + myName;
+                if (sig != hubSig)
+                {
+                    hubSig = sig;
+                    hubRegistered = true;
+                    NetBridge.HubSend(Json.Stringify(new D { { "t", "reg" }, { "room", new D {
+                        { "code", roomCode }, { "host", myName }, { "n", n }, { "max", GameHost.MaxPlayers },
+                        { "mode", Modes.Label(view.mode) }, { "phase", view.phase == "lobby" ? "待機中" : "ゲーム中" } } } }));
+                }
+            }
+            else if (hubRegistered)
+            {
+                hubRegistered = false; hubSig = "";
+                NetBridge.HubSend(Json.Stringify(new D { { "t", "unreg" }, { "code", roomCode } }));
+            }
         }
 
         // ----- お題ノート -----
@@ -1916,24 +2082,24 @@ namespace IshinDenshin
             pad.ShowGrid = Sfx.GridOn;   // 方眼は絵の下に敷く（DrawPad 側で描く）
 
             var side = UIKit.Rect("Side", drawArea);
-            UIKit.VL(side, 0, 12);
+            var sideFlip = side.gameObject.AddComponent<Flip>();   // 横長：色パレット（縦）｜道具　／　縦長：色パレット（横）→ 道具
+            sideFlip.spacing = 22;
+            flips.Add(sideFlip);
+            sideFlip.Apply(wide);
             UIKit.LE(side, -1, -1, 0, 1, 0);
             var colors = UIKit.Rect("Colors", side);
-            UIKit.VL(colors, 0, 8);
-            UIKit.LE(colors, 144);
-            RectTransform colorRow = null;
+            var cg = colors.gameObject.AddComponent<GridLayoutGroup>();
+            cg.cellSize = new Vector2(66, 66);
+            cg.spacing = new Vector2(10, 10);
+            cg.childAlignment = TextAnchor.UpperCenter;
+            cg.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            cg.constraintCount = wide ? 2 : 6;
+            sideFlip.OnApply += w => cg.constraintCount = w ? 2 : 6;
             for (int i = 0; i < PenColors.Length; i++)
             {
                 int idx = i;
-                if (i % 6 == 0)
-                {
-                    colorRow = UIKit.Rect("ColorRow", colors);
-                    UIKit.HL(colorRow, 0, 14, TextAnchor.MiddleCenter, false);
-                    UIKit.LE(colorRow, 68);
-                }
-                var ring = UIKit.Img(colorRow, "Ring", new Color(0, 0, 0, 0), UIKit.Circle);
+                var ring = UIKit.Img(colors, "Ring", new Color(0, 0, 0, 0), UIKit.Circle);
                 ring.type = Image.Type.Simple;
-                UIKit.LE(ring, 68, 68, 68, 0);
                 var dot = UIKit.Img(ring.transform, "Dot", StrokeRenderer.ParseColor(PenColors[i]), UIKit.Circle);
                 dot.type = Image.Type.Simple;
                 UIKit.Stretch(dot.rectTransform, 7, 7, 7, 7);
@@ -1943,7 +2109,10 @@ namespace IshinDenshin
                 colorRings.Add(ring);
             }
 
-            var tools = UIKit.Rect("Tools", side);
+            var toolsCol = UIKit.Rect("ToolsCol", side);
+            UIKit.VL(toolsCol, 0, 12);
+            UIKit.LE(toolsCol, -1, -1, 0, 1, 0);
+            var tools = UIKit.Rect("Tools", toolsCol);
             UIKit.HL(tools, 0, 8);
             UIKit.LE(tools, 64);
             sizeBtns.Add(UIKit.Button(tools, "細", Color.white, UIKit.Ink, 26, 60, () => SetPenSize("s"), false, 2f));
@@ -1951,7 +2120,7 @@ namespace IshinDenshin
             sizeBtns.Add(UIKit.Button(tools, "太", Color.white, UIKit.Ink, 26, 60, () => SetPenSize("l"), false, 2f));
             btnEraser = UIKit.Button(tools, "消しゴム", Color.white, UIKit.Ink, 22, 60, () => { pad.eraser = !pad.eraser; RefreshTools(); }, false, 2f);
             UIKit.LE(btnEraser.bg, 60, 60, 120, 1.6f);
-            var tools2 = UIKit.Rect("Tools2", side);
+            var tools2 = UIKit.Rect("Tools2", toolsCol);
             UIKit.HL(tools2, 0, 8);
             UIKit.LE(tools2, 64);
             btnUndo = UIKit.Button(tools2, "戻す", Color.white, UIKit.Ink, 24, 60, () => pad.Undo(), false, 2f);
@@ -2053,6 +2222,7 @@ namespace IshinDenshin
         // ============================================================
         //  せってい
         // ============================================================
+        static bool PublicRoom { get => PlayerPrefs.GetInt("ishin_public", 0) == 1; set { PlayerPrefs.SetInt("ishin_public", value ? 1 : 0); PlayerPrefs.Save(); } }
         static bool ConfirmOn { get => PlayerPrefs.GetInt("ishin_confirm", 1) == 1; set { PlayerPrefs.SetInt("ishin_confirm", value ? 1 : 0); PlayerPrefs.Save(); } }
         static bool NotifyOn { get => PlayerPrefs.GetInt("ishin_notify", 1) == 1; set { PlayerPrefs.SetInt("ishin_notify", value ? 1 : 0); PlayerPrefs.Save(); } }
         static int MyAvatar { get => PlayerPrefs.GetInt("ishin_avatar", -1); set { PlayerPrefs.SetInt("ishin_avatar", value); PlayerPrefs.Save(); } }
@@ -2193,6 +2363,24 @@ namespace IshinDenshin
             settingsRefresh.Add(() => val.text = fmt != null ? fmt(get()) : get().ToString());
         }
 
+        RectTransform[] settingsPages;
+        UIKit.Btn[] settingsTabBtns;
+        ScrollRect settingsScroll;
+        int settingsTab;
+
+        void SetSettingsTab(int t)
+        {
+            settingsTab = t;
+            capturing = null;
+            for (int i = 0; i < settingsPages.Length; i++)
+            {
+                settingsPages[i].gameObject.SetActive(i == t);
+                StyleChoice(settingsTabBtns[i], i == t);
+            }
+            if (settingsScroll != null) { settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition = 1f; }
+            RefreshSettings();
+        }
+
         void BuildSettings()
         {
             // 左上の「せってい」ボタン（どの画面でも押せる）
@@ -2215,7 +2403,7 @@ namespace IshinDenshin
             ttr.anchorMin = new Vector2(0, 1); ttr.anchorMax = new Vector2(1, 1); ttr.pivot = new Vector2(0.5f, 1);
             ttr.sizeDelta = new Vector2(-40, 80); ttr.anchoredPosition = new Vector2(0, -12);
             var psr = UIKit.Rect("Scroll", box.transform);
-            UIKit.Stretch(psr, 24, 24, 100, 104);
+            UIKit.Stretch(psr, 24, 24, 188, 104);
             var scroll = psr.gameObject.AddComponent<ScrollRect>();
             scroll.horizontal = false; scroll.scrollSensitivity = 18; scroll.movementType = ScrollRect.MovementType.Clamped; scroll.inertia = false;
             var vp = UIKit.Img(psr, "Viewport", new Color(1, 1, 1, 0));
@@ -2232,22 +2420,39 @@ namespace IshinDenshin
             cr.anchorMin = cr.anchorMax = new Vector2(0.5f, 0); cr.pivot = new Vector2(0.5f, 0);
             cr.sizeDelta = new Vector2(260, 76); cr.anchoredPosition = new Vector2(0, 16);
 
+            // --- タブ（階層分け）---
+            var tabRow = UIKit.Rect("TabRow", box.transform);
+            tabRow.anchorMin = new Vector2(0, 1); tabRow.anchorMax = new Vector2(1, 1); tabRow.pivot = new Vector2(0.5f, 1);
+            tabRow.sizeDelta = new Vector2(-48, 76); tabRow.anchoredPosition = new Vector2(0, -100);
+            UIKit.HL(tabRow, 0, 8);
+            var tabNames = new[] { "おと", "みため", "あそびかた", "キー" };
+            settingsPages = new RectTransform[tabNames.Length];
+            settingsTabBtns = new UIKit.Btn[tabNames.Length];
+            for (int ti = 0; ti < tabNames.Length; ti++)
+            {
+                int tix = ti;
+                var pg = UIKit.Rect("Page" + ti, list);
+                UIKit.VL(pg, 0, 12);
+                settingsPages[ti] = pg;
+                settingsTabBtns[ti] = UIKit.Button(tabRow, tabNames[ti], UIKit.Cream, UIKit.Ink, 26, 72, () => { Sfx.Click(); SetSettingsTab(tix); }, false, 2f);
+            }
+            settingsScroll = scroll;
+            var pageSound = settingsPages[0]; var pageLook = settingsPages[1]; var pagePlay = settingsPages[2]; var pageKeys = settingsPages[3];
+
             // --- 音 ---
-            SetSection(list, "おと");
-            ToggleRow(list, "BGM（音楽）", () => Sfx.BgmOn, v => Sfx.BgmOn = v);
-            ToggleRow(list, "効果音", () => Sfx.SeOn, v => Sfx.SeOn = v);
+            ToggleRow(pageSound, "BGM（音楽）", () => Sfx.BgmOn, v => Sfx.BgmOn = v);
+            ToggleRow(pageSound, "効果音", () => Sfx.SeOn, v => Sfx.SeOn = v);
             Func<int, string> pct = v => v * 10 + "%";
-            Stepper(list, "全体の音量", () => Sfx.MasterVol, v => Sfx.MasterVol = v, 0, 10, pct);
-            Stepper(list, "BGMの音量", () => Sfx.BgmVol, v => Sfx.BgmVol = v, 0, 10, pct);
-            Stepper(list, "効果音の音量", () => Sfx.SeVol, v => Sfx.SeVol = v, 0, 10, pct);
-            Stepper(list, "ボタンの音", () => Sfx.ClickVol, v => { Sfx.ClickVol = v; Sfx.Click(); }, 0, 10, pct);
-            Stepper(list, "タイマーのカチカチ音", () => Sfx.TickVol, v => { Sfx.TickVol = v; Sfx.Tick(); }, 0, 10, pct);
-            Stepper(list, "結果発表の音", () => Sfx.ResultVol, v => { Sfx.ResultVol = v; Sfx.Ok(); }, 0, 10, pct);
-            CycleRow(list, "BGMの雰囲気", new[] { "場面に合わせる", "いつもゆったり", "いつもにぎやか" }, () => Sfx.Mood, v => Sfx.Mood = v);
+            Stepper(pageSound, "全体の音量", () => Sfx.MasterVol, v => Sfx.MasterVol = v, 0, 10, pct);
+            Stepper(pageSound, "BGMの音量", () => Sfx.BgmVol, v => Sfx.BgmVol = v, 0, 10, pct);
+            Stepper(pageSound, "効果音の音量", () => Sfx.SeVol, v => Sfx.SeVol = v, 0, 10, pct);
+            Stepper(pageSound, "ボタンの音", () => Sfx.ClickVol, v => { Sfx.ClickVol = v; Sfx.Click(); }, 0, 10, pct);
+            Stepper(pageSound, "タイマーのカチカチ音", () => Sfx.TickVol, v => { Sfx.TickVol = v; Sfx.Tick(); }, 0, 10, pct);
+            Stepper(pageSound, "結果発表の音", () => Sfx.ResultVol, v => { Sfx.ResultVol = v; Sfx.Ok(); }, 0, 10, pct);
+            CycleRow(pageSound, "BGMの雰囲気", new[] { "場面に合わせる", "いつもゆったり", "いつもにぎやか" }, () => Sfx.Mood, v => Sfx.Mood = v);
 
             // --- 見た目 ---
-            SetSection(list, "みため（プレビュー）");
-            prevBg = UIKit.Img(list, "Preview", ThemeColors[Theme], UIKit.Round, 1.6f);
+                        prevBg = UIKit.Img(pageLook, "Preview", ThemeColors[Theme], UIKit.Round, 1.6f);
             UIKit.Border(prevBg.transform, UIKit.Line, 1.6f);
             UIKit.HL(prevBg, 18, 18, TextAnchor.MiddleCenter, false);
             UIKit.LE(prevBg, 150);
@@ -2260,7 +2465,7 @@ namespace IshinDenshin
             prevName = UIKit.Label(bub.transform, "", 28, UIKit.Ink);
             UIKit.Label(bub.transform, "こんな見た目になります", 20, UIKit.Muted);
 
-            var themeRow = UIKit.Rect("Themes", list);
+            var themeRow = UIKit.Rect("Themes", pageLook);
             var tg = themeRow.gameObject.AddComponent<GridLayoutGroup>();
             tg.cellSize = new Vector2(190, 70); tg.spacing = new Vector2(10, 10);
             tg.constraint = GridLayoutGroup.Constraint.FixedColumnCount; tg.constraintCount = 3;
@@ -2270,9 +2475,9 @@ namespace IshinDenshin
                 var tb = UIKit.Button(themeRow, ThemeNames[i], ThemeColors[i], UIKit.Ink, 26, 0, () => { Theme = ti; Sfx.Toggle(); ApplyTheme(); RefreshSettings(); }, false, 2f);
                 settingsRefresh.Add(() => { tb.border.color = Theme == ti ? UIKit.Ink : UIKit.Line; });
             }
-            var avLabel = UIKit.Label(list, "アイコン（みんなにも表示されます）", 24, UIKit.Muted, TextAnchor.MiddleLeft);
+            var avLabel = UIKit.Label(pageLook, "アイコン（みんなにも表示されます）", 24, UIKit.Muted, TextAnchor.MiddleLeft);
             UIKit.LE(avLabel, 36);
-            var avGrid = UIKit.Rect("Avatars", list);
+            var avGrid = UIKit.Rect("Avatars", pageLook);
             var ag = avGrid.gameObject.AddComponent<GridLayoutGroup>();
             ag.cellSize = new Vector2(112, 112); ag.spacing = new Vector2(10, 10);
             ag.constraint = GridLayoutGroup.Constraint.FixedColumnCount; ag.constraintCount = 5;
@@ -2288,22 +2493,20 @@ namespace IshinDenshin
                 btn.onClick.AddListener(() => { Sfx.Click(); SetMyAvatar(ai); });
                 settingsRefresh.Add(() => { cb.color = MyAvatar == ai ? UIKit.Ink : UIKit.Line; });
             }
-            ToggleRow(list, "手書きの方眼", () => Sfx.GridOn, v => { Sfx.GridOn = v; if (pad != null) pad.ShowGrid = v; });
+            ToggleRow(pageLook, "手書きの方眼", () => Sfx.GridOn, v => { Sfx.GridOn = v; if (pad != null) pad.ShowGrid = v; });
 
             // --- あそびかた ---
-            SetSection(list, "あそびかた");
-            ToggleRow(list, "確認の画面を出す", () => ConfirmOn, v => ConfirmOn = v);
-            ToggleRow(list, "参加・退出のおしらせ", () => NotifyOn, v => NotifyOn = v);
-            CycleRow(list, "ペンの太さ（はじめ）", PenNames, () => PenStart, v => PenStart = v);
-            CycleRow(list, "答えかた（はじめ）", new[] { "手書き", "文字入力" }, () => TabStart, v => TabStart = v);
+                        ToggleRow(pagePlay, "確認の画面を出す", () => ConfirmOn, v => ConfirmOn = v);
+            ToggleRow(pagePlay, "参加・退出のおしらせ", () => NotifyOn, v => NotifyOn = v);
+            CycleRow(pagePlay, "ペンの太さ（はじめ）", PenNames, () => PenStart, v => PenStart = v);
+            CycleRow(pagePlay, "答えかた（はじめ）", new[] { "手書き", "文字入力" }, () => TabStart, v => TabStart = v);
 
             // --- ショートカットキー ---
-            SetSection(list, "ショートカットキー（手書き中）");
-            SetNote(list, "「変更」を押してから、割り当てたいキーを押します（Escで中止）。");
+                        SetNote(pageKeys, "「変更」を押してから、割り当てたいキーを押します（Escで中止）。");
             foreach (var act in keyActs)
             {
                 var a = act;
-                var row = UIKit.Rect("KeyRow", list);
+                var row = UIKit.Rect("KeyRow", pageKeys);
                 UIKit.HL(row, 0, 10, TextAnchor.MiddleLeft, false);
                 UIKit.LE(row, 70);
                 var l = UIKit.Label(row, a.label, 24, UIKit.Ink, TextAnchor.MiddleLeft);
@@ -2316,11 +2519,12 @@ namespace IshinDenshin
                 UIKit.LE(ch.bg, 60, 60, 96, 0);
                 settingsRefresh.Add(() => kt.text = capturing == a ? "キーを押して…" : KeyName(a));
             }
-            var reset = UIKit.Button(list, "ショートカットをもとに戻す", UIKit.Cream, UIKit.Ink, 26, 72, () =>
+            var reset = UIKit.Button(pageKeys, "ショートカットをもとに戻す", UIKit.Cream, UIKit.Ink, 26, 72, () =>
             {
                 foreach (var a in keyActs) PlayerPrefs.DeleteKey(a.pref);
                 PlayerPrefs.Save(); RefreshSettings();
             }, false, 1.8f);
+            SetSettingsTab(0);
             dim.gameObject.SetActive(false);
             RefreshSettings();
         }

@@ -3,7 +3,7 @@
 var IshinNetLib = {
   $IN: {
     peer: null, role: null, conns: {}, seq: 0, q: [], ready: 0, hb: null,
-    inputResult: null, inputEl: null, ended: false, editEl: null, editFont: 0.4, editChanged: false, editDone: false,
+    hub: null, hq: [], inputResult: null, inputEl: null, ended: false, editEl: null, editFont: 0.4, editChanged: false, editDone: false,
 
     push: function (o) { IN.q.push(JSON.stringify(o)); },
 
@@ -84,6 +84,143 @@ var IshinNetLib = {
       IN.q = [];
     },
 
+
+    // ---------- 公開部屋の受付（サーバーなし）----------
+    // 決まった名前（HUB_ID）の PeerJS 接続を、誰かのブラウザが「受付係」として引き受ける。
+    // 受付係が閉じたら、残っている人の中から自動で次の受付係が決まる。
+    HUB_ID: 'ishin-denshin-hub-v1',
+
+    hubPush: function (o) { IN.hq.push(JSON.stringify(o)); },
+
+    hubStatus: function (s) {
+      var H = IN.hub; if (!H) return;
+      H.status = s;
+      IN.hubPush({ t: 'status', s: s, hub: H.isHub });
+    },
+
+    hubRoomList: function () {
+      var H = IN.hub, now = Date.now(), out = [];
+      for (var k in H.rooms) {
+        var r = H.rooms[k];
+        if (now - r.at < 20000) out.push({ code: r.code, host: r.host, n: r.n, max: r.max, mode: r.mode, phase: r.phase });
+      }
+      return out;
+    },
+
+    hubOnline: function () { return Object.keys(IN.hub.clients).length + 1; },
+
+    hubPushRooms: function () {
+      var H = IN.hub; if (!H) return;
+      var d = { t: 'rooms', list: IN.hubRoomList(), online: IN.hubOnline() };
+      IN.hubPush(d);
+      for (var k in H.clients) { var c = H.clients[k]; if (c.open) { try { c.send(d); } catch (e) {} } }
+    },
+
+    hubHandle: function (pid, d) {
+      var H = IN.hub; if (!H || !d || !d.t) return;
+      var now = Date.now();
+      if (d.t === 'hello' || d.t === 'list') {
+        var rep = { t: 'rooms', list: IN.hubRoomList(), online: IN.hubOnline() };
+        if (pid === 'self') IN.hubPush(rep);
+        else { var c = H.clients[pid]; if (c && c.open) { try { c.send(rep); } catch (e) {} } }
+      } else if (d.t === 'reg' && d.room && d.room.code) {
+        var r = d.room;
+        var code = String(r.code).slice(0, 8);
+        H.rooms[code] = { code: code, host: String(r.host || '').slice(0, 12), n: r.n | 0, max: (r.max | 0) || 8,
+          mode: String(r.mode || '').slice(0, 20), phase: String(r.phase || '').slice(0, 12), from: pid, at: now };
+        IN.hubPushRooms();
+      } else if (d.t === 'unreg') {
+        var r2 = H.rooms[d.code];
+        if (r2 && r2.from === pid) { delete H.rooms[d.code]; IN.hubPushRooms(); }
+      }
+    },
+
+    // 自分の部屋の登録・解除や一覧の要求を、受付係（自分自身かもしれない）へ送る
+    hubSendRaw: function (d) {
+      var H = IN.hub; if (!H) return;
+      if (H.isHub) IN.hubHandle('self', d);
+      else if (H.conn && H.conn.open) { try { H.conn.send(d); } catch (e) {} }
+    },
+
+    hubRetry: function (ms) {
+      var H = IN.hub; if (!H) return;
+      clearTimeout(H.retryT);
+      H.retryT = setTimeout(function () {
+        if (IN.hub === H && !H.stopped && !H.conn && !H.isHub) { IN.hubCleanup(H); IN.hubConnect(); }
+      }, ms);
+    },
+
+    hubCleanup: function (H) {
+      try { if (H.conn) H.conn.close(); } catch (e) {}
+      try { if (H.peer) H.peer.destroy(); } catch (e) {}
+      try { if (H.hubPeer) H.hubPeer.destroy(); } catch (e) {}
+      H.conn = null; H.peer = null; H.hubPeer = null; H.isHub = false; H.starting = false; H.clients = {}; H.rooms = {};
+    },
+
+    hubConnect: function () {
+      var H = IN.hub; if (!H || H.stopped) return;
+      H.starting = true; IN.hubStatus('connecting');
+      var p;
+      try { p = new window.Peer(IN.opts(H.json)); } catch (e) { H.starting = false; IN.hubStatus('off'); return; }
+      H.peer = p;
+      p.on('open', function () { if (IN.hub === H && H.peer === p) IN.hubTryHub(); });
+      p.on('error', function (e) {
+        if (IN.hub !== H || H.peer !== p) return;
+        if (e && e.type === 'peer-unavailable') IN.hubBecome();
+        else if (!H.isHub) { H.starting = false; IN.hubStatus('off'); IN.hubRetry(8000); }
+      });
+      p.on('disconnected', function () { try { p.reconnect(); } catch (e) {} });
+    },
+
+    hubTryHub: function () {
+      var H = IN.hub, p = H.peer, done = false;
+      var c = p.connect(IN.HUB_ID, { serialization: 'json', reliable: true });
+      var to = setTimeout(function () { if (!done) { done = true; try { c.close(); } catch (e) {} IN.hubBecome(); } }, 5000);
+      c.on('open', function () {
+        if (done) return; done = true; clearTimeout(to);
+        H.conn = c; H.starting = false; IN.hubStatus('online');
+        try { c.send({ t: 'hello' }); } catch (e) {}
+        if (H.myRoom) { try { c.send({ t: 'reg', room: H.myRoom }); } catch (e) {} }
+      });
+      c.on('data', function (d) { if (d && d.t === 'rooms') IN.hubPush(d); });
+      c.on('close', function () {
+        if (H.conn === c) { H.conn = null; IN.hubStatus('connecting'); IN.hubRetry(300 + Math.random() * 1500); }
+      });
+      c.on('error', function () { if (!done) { done = true; clearTimeout(to); IN.hubBecome(); } });
+    },
+
+    // 受付係になる（だれもいなかったとき）
+    hubBecome: function () {
+      var H = IN.hub; if (!H || H.isHub || H.hubPeer || H.stopped) return;
+      var hp;
+      try { hp = new window.Peer(IN.HUB_ID, IN.opts(H.json)); } catch (e) { return; }
+      H.hubPeer = hp;
+      hp.on('open', function () {
+        if (IN.hub !== H) return;
+        H.isHub = true; H.starting = false; IN.hubStatus('online');
+        if (H.myRoom) IN.hubHandle('self', { t: 'reg', room: H.myRoom });
+        IN.hubPushRooms();
+      });
+      hp.on('error', function (e) {
+        if (e && e.type === 'unavailable-id') {   // ほかの人が先に受付係になった
+          try { hp.destroy(); } catch (er) {}
+          if (H.hubPeer === hp) H.hubPeer = null;
+          IN.hubRetry(400 + Math.random() * 800);
+        }
+      });
+      hp.on('connection', function (c) {
+        H.clients[c.peer] = c;
+        c.on('open', function () { H.clients[c.peer] = c; });
+        c.on('data', function (d) { IN.hubHandle(c.peer, d); });
+        c.on('close', function () {
+          delete H.clients[c.peer];
+          for (var k in H.rooms) if (H.rooms[k].from === c.peer) delete H.rooms[k];
+          IN.hubPushRooms();
+        });
+      });
+      hp.on('disconnected', function () { try { hp.reconnect(); } catch (e) {} });
+    },
+
     closeDialog: function (result) {
       if (IN.inputEl && IN.inputEl.parentNode) IN.inputEl.parentNode.removeChild(IN.inputEl);
       IN.inputEl = null;
@@ -162,6 +299,51 @@ var IshinNetLib = {
     if (!c) return;
     delete IN.conns[pid];
     setTimeout(function () { try { c.conn.close(); } catch (e) {} }, 300);
+  },
+
+
+  // 公開部屋の受付を始める／やめる
+  IshinNet_HubStart: function (optsPtr) {
+    if (IN.hub && !IN.hub.stopped) return;
+    var H = IN.hub = { json: UTF8ToString(optsPtr), stopped: false, peer: null, hubPeer: null, conn: null, isHub: false,
+      starting: false, clients: {}, rooms: {}, status: 'off', retryT: null, tick: null, myRoom: null, beat: 0 };
+    H.tick = setInterval(function () {
+      if (IN.hub !== H) return;
+      if (H.isHub) {
+        var now = Date.now(), ch = false;
+        for (var k in H.rooms) if (now - H.rooms[k].at > 20000) { delete H.rooms[k]; ch = true; }
+        if (ch) IN.hubPushRooms();
+      }
+      // 自分の部屋は定期的に登録し直す（受付係が替わっても消えないように）
+      if (H.myRoom && ++H.beat % 8 === 0) IN.hubSendRaw({ t: 'reg', room: H.myRoom });
+    }, 1000);
+    IN.hubConnect();
+  },
+
+  IshinNet_HubStop: function () {
+    var H = IN.hub; if (!H) return;
+    H.stopped = true;
+    clearInterval(H.tick); clearTimeout(H.retryT);
+    if (H.myRoom) IN.hubSendRaw({ t: 'unreg', code: H.myRoom.code });
+    var h2 = H;
+    setTimeout(function () { IN.hubCleanup(h2); }, 300);   // 解除の知らせを送ってから閉じる
+    IN.hub = null;
+    IN.hq = [];
+  },
+
+  // {"t":"reg","room":{...}} / {"t":"unreg","code":"..."} / {"t":"list"}
+  IshinNet_HubSend: function (jsonPtr) {
+    var H = IN.hub; if (!H) return;
+    var d; try { d = JSON.parse(UTF8ToString(jsonPtr)); } catch (e) { return; }
+    if (!d || !d.t) return;
+    if (d.t === 'reg' && d.room) H.myRoom = d.room;
+    else if (d.t === 'unreg') H.myRoom = null;
+    IN.hubSendRaw(d);
+  },
+
+  IshinNet_HubPoll: function () {
+    if (!IN.hq.length) return 0;
+    return IN.str(IN.hq.shift());
   },
 
   IshinNet_Shutdown: function () { IN.reset(); },

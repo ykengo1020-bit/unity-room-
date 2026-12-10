@@ -15,6 +15,10 @@ namespace IshinDenshin
         [DllImport("__Internal")] static extern void IshinNet_Send(string pid, string json);
         [DllImport("__Internal")] static extern void IshinNet_CloseConn(string pid);
         [DllImport("__Internal")] static extern void IshinNet_Shutdown();
+        [DllImport("__Internal")] static extern void IshinNet_HubStart(string optsJson);
+        [DllImport("__Internal")] static extern void IshinNet_HubStop();
+        [DllImport("__Internal")] static extern void IshinNet_HubSend(string json);
+        [DllImport("__Internal")] static extern string IshinNet_HubPoll();
         [DllImport("__Internal")] static extern string IshinNet_Poll();
         [DllImport("__Internal")] static extern void IshinNet_ShowInput(string title, string value, int maxLen, string placeholder);
         [DllImport("__Internal")] static extern string IshinNet_PollInput();
@@ -34,6 +38,10 @@ namespace IshinDenshin
         public static void Send(string pid, string json) => IshinNet_Send(pid, json);
         public static void CloseConn(string pid) => IshinNet_CloseConn(pid);
         public static void Shutdown() => IshinNet_Shutdown();
+        public static void HubStart() => IshinNet_HubStart(PeerOptions());
+        public static void HubStop() => IshinNet_HubStop();
+        public static void HubSend(string json) => IshinNet_HubSend(json);
+        public static string HubPoll() => IshinNet_HubPoll();
         public static string Poll() => IshinNet_Poll();
         public static bool NativeTextInput => true;
         public static void ShowInput(string title, string value, int maxLen, string placeholder)
@@ -99,6 +107,10 @@ namespace IshinDenshin
         public static void Send(string pid, string json) { }
         public static void CloseConn(string pid) { }
         public static void Shutdown() { }
+        public static void HubStart() { }
+        public static void HubStop() { }
+        public static void HubSend(string json) { }
+        public static string HubPoll() => null;
         public static string Poll() => null;
         public static bool NativeTextInput => false;
         public static void ShowInput(string title, string value, int maxLen, string placeholder) { }
