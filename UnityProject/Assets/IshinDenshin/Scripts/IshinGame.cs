@@ -1747,7 +1747,7 @@ namespace IshinDenshin
                 l2.horizontalOverflow = HorizontalWrapMode.Overflow;
                 bool full = r.n >= r.max;
                 var code = r.code;
-                var jb = UIKit.Button(row, full ? "満員" : "参加", UIKit.Teal, Color.white, 28, 76, () => JoinPublic(code), false, 2f);
+                var jb = UIKit.Button(row.transform, full ? "満員" : "参加", UIKit.Teal, Color.white, 28, 76, () => JoinPublic(code), false, 2f);
                 UIKit.LE(jb.bg, 76, 76, 150, 0);
                 jb.Interactable = !full;
             }
