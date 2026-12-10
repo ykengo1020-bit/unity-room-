@@ -11,6 +11,9 @@ namespace IshinDenshin
     {
         static readonly Dictionary<string, Color32> colorCache = new Dictionary<string, Color32>();
         public static readonly Color32 Paper = new Color32(255, 255, 255, 255);
+        /// <summary>キャンバスの横:縦（座標は横も縦も 0〜1000 のまま）。</summary>
+        public const float Aspect = 1.6f;
+        public static int H(int w) => Mathf.RoundToInt(w / Aspect);
 
         public static Color32 ParseColor(string hex)
         {
@@ -28,6 +31,7 @@ namespace IshinDenshin
             for (int i = 0; i < buf.Length; i++) buf[i] = Paper;
         }
 
+        // res = テクスチャの横幅。縦は H(res)。
         public static void Render(Color32[] buf, int res, IList<Stroke> strokes)
         {
             Clear(buf);
@@ -62,7 +66,7 @@ namespace IshinDenshin
         }
 
         static float X(int v, int res) => v / 1000f * res;
-        static float Y(int v, int res) => (1f - v / 1000f) * res;   // テクスチャは下が原点
+        static float Y(int v, int res) => (1f - v / 1000f) * H(res);   // テクスチャは下が原点
 
         static void Segment(Color32[] buf, int res, int x1, int y1, int x2, int y2, float r, Color32 col)
         {
@@ -80,7 +84,7 @@ namespace IshinDenshin
         static void Disc(Color32[] buf, int res, float cx, float cy, float r, Color32 col)
         {
             int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - r - 1)), x1 = Mathf.Min(res - 1, Mathf.CeilToInt(cx + r + 1));
-            int y0 = Mathf.Max(0, Mathf.FloorToInt(cy - r - 1)), y1 = Mathf.Min(res - 1, Mathf.CeilToInt(cy + r + 1));
+            int y0 = Mathf.Max(0, Mathf.FloorToInt(cy - r - 1)), y1 = Mathf.Min(H(res) - 1, Mathf.CeilToInt(cy + r + 1));
             for (int y = y0; y <= y1; y++)
             {
                 float dy = y + 0.5f - cy;
@@ -104,8 +108,8 @@ namespace IshinDenshin
 
         public static Texture2D MakeTexture(IList<Stroke> strokes, int res)
         {
-            var tex = new Texture2D(res, res, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            var buf = new Color32[res * res];
+            var tex = new Texture2D(res, H(res), TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var buf = new Color32[res * H(res)];
             Render(buf, res, strokes);
             tex.SetPixels32(buf);
             tex.Apply(false);
@@ -116,7 +120,8 @@ namespace IshinDenshin
     /// <summary>指・マウスで描けるキャンバス。RawImage と同じ GameObject に付ける。</summary>
     public class DrawPad : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IBeginDragHandler, IDragHandler, IEndDragHandler
     {
-        public const int Res = 512;
+        public const int Res = 640;   // 横幅（縦は 400）
+        static readonly int ResH = StrokeRenderer.H(Res);
         public static readonly Dictionary<string, float> Sizes = new Dictionary<string, float> { { "s", 8 }, { "m", 16 }, { "l", 30 } };
         public const float EraserSize = 60;
 
@@ -148,20 +153,17 @@ namespace IshinDenshin
         void Awake()
         {
             rt = (RectTransform)transform;
-            tex = new Texture2D(Res, Res, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            buf = new Color32[Res * Res];
-            disp = new Color32[Res * Res];
-            gridMask = new bool[Res * Res];
-            for (int i = 1; i < 10; i++)
-            {
-                int p = Mathf.RoundToInt(Res * i / 10f);
-                for (int k = 0; k < Res; k++)
-                    for (int w = -1; w <= 0; w++)
-                    {
-                        gridMask[k * Res + Mathf.Clamp(p + w, 0, Res - 1)] = true;
-                        gridMask[Mathf.Clamp(p + w, 0, Res - 1) * Res + k] = true;
-                    }
-            }
+            tex = new Texture2D(Res, ResH, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            buf = new Color32[Res * ResH];
+            disp = new Color32[Res * ResH];
+            gridMask = new bool[Res * ResH];
+            const int cell = 40;   // 方眼は正方形（横 16 × 縦 10 マス）
+            for (int p = cell; p < Res; p += cell)          // 縦の線
+                for (int y = 0; y < ResH; y++)
+                    for (int w = -1; w <= 0; w++) gridMask[y * Res + Mathf.Clamp(p + w, 0, Res - 1)] = true;
+            for (int p = cell; p < ResH; p += cell)         // 横の線
+                for (int x = 0; x < Res; x++)
+                    for (int w = -1; w <= 0; w++) gridMask[Mathf.Clamp(p + w, 0, ResH - 1) * Res + x] = true;
             GetComponent<RawImage>().texture = tex;
             Redraw();
         }

@@ -18,8 +18,10 @@ namespace IshinDenshin
         const float ColW = 720f;      // 縦長（スマホ）の幅
         const float WideW = 1240f;    // 横長（パソコン）の幅
         const float JoinTimeout = 15f;
-        const float PadSize = 580f;
-        const float PadSizeWide = 500f;
+        const float PadW = 672f;       // 縦長のキャンバスの横幅（画面いっぱい）
+        const float PadWWide = 800f;   // 横長のキャンバスの横幅
+        static float PadH(float w) => Mathf.Round(w / StrokeRenderer.Aspect);
+        static float CardH(float w) => Mathf.Round((w - 24) / StrokeRenderer.Aspect) + 156;   // 回答カードの高さ（絵が横長）
         static readonly string[] PenColors = { "#2b2b2b", "#e5484d", "#3b82f6", "#22a06b", "#f59e0b", "#8b5cf6", "#8b5a2b", "#ff8fb1", "#38bdf8", "#a3e635", "#facc15", "#9ca3af" };
         static readonly string[] ModeIds = { Modes.Random, Modes.Host, Modes.Bring };
 
@@ -1057,12 +1059,19 @@ namespace IshinDenshin
             float cellW = ((GridLayoutGroup)parent.GetComponent<GridLayoutGroup>()).cellSize.x;
             float bodySize = cellW - 24;
             var body = UIKit.Img(card.transform, "Body", UIKit.Hex("#fffdfa"), UIKit.Round, 2f);
-            UIKit.Border(body.transform, UIKit.Line, 2f);
-            UIKit.LE(body, bodySize, bodySize);
+            var bodyBorder = UIKit.Border(body.transform, UIKit.Line, 2f);
+            float bodyH = Mathf.Round(bodySize / StrokeRenderer.Aspect);
+            UIKit.LE(body, bodyH, bodyH);
             if (a.type == "draw")
             {
-                var raw = UIKit.Rect("Drawing", body.transform).gameObject.AddComponent<RawImage>();
-                UIKit.Stretch(raw.rectTransform, 3, 3, 3, 3);
+                var bclip = UIKit.Img(body.transform, "Clip", Color.white, UIKit.Round, 2.3f);
+                UIKit.Stretch(bclip.rectTransform, 3, 3, 3, 3);
+                bclip.raycastTarget = false;
+                bclip.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+                var raw = UIKit.Rect("Drawing", bclip.transform).gameObject.AddComponent<RawImage>();
+                raw.raycastTarget = false;
+                UIKit.Stretch(raw.rectTransform);
+                bodyBorder.transform.SetAsLastSibling();
                 var tex = StrokeRenderer.MakeTexture(a.strokes, 256);
                 cardTextures.Add(tex);
                 raw.texture = tex;
@@ -1209,13 +1218,13 @@ namespace IshinDenshin
                 float cw = (w ? WideW : ColW) - 48 - pad;
                 float cell = (cw - 16f * (n - 1)) / n;
                 g.constraintCount = n;
-                g.cellSize = new Vector2(cell, cell + 132);
+                g.cellSize = new Vector2(cell, CardH(cell));
             }
             if (padLE != null)
             {
-                float p = w ? PadSizeWide : PadSize;
-                padLE.preferredHeight = padLE.minHeight = p; padLE.preferredWidth = p;
-                if (padRowLE != null) { padRowLE.preferredHeight = padRowLE.minHeight = p; padRowLE.preferredWidth = p; }
+                float p = w ? PadWWide : PadW, ph = PadH(p);
+                padLE.preferredHeight = padLE.minHeight = ph; padLE.preferredWidth = p;
+                if (padRowLE != null) { padRowLE.preferredHeight = padRowLE.minHeight = ph; padRowLE.preferredWidth = p; }
             }
         }
 
@@ -1449,7 +1458,7 @@ namespace IshinDenshin
             var rt = UIKit.Rect("Answers", parent);
             var g = rt.gameObject.AddComponent<GridLayoutGroup>();
             float w = (ColW - 48 - pad - 16) / 2f;
-            g.cellSize = new Vector2(w, w + 132);
+            g.cellSize = new Vector2(w, CardH(w));
             g.spacing = new Vector2(16, 16);
             g.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             g.constraintCount = 2;
@@ -2064,37 +2073,18 @@ namespace IshinDenshin
             tabDraw = UIKit.Button(tabs, "手書き", Color.white, UIKit.Ink, 30, 68, () => SetMode("draw"), false, 1.8f);
             tabText = UIKit.Button(tabs, "文字入力", Color.white, UIKit.Muted, 30, 68, () => SetMode("text"), false, 1.8f);
 
+            // 横長：色（縦 2 列）｜キャンバス｜道具（縦）　／　縦長：キャンバス → 色（横 6×2）→ 道具（横）
             drawArea = UIKit.Rect("DrawArea", ansInput);
             var drawFlip = drawArea.gameObject.AddComponent<Flip>();
-            drawFlip.spacing = 28;
+            drawFlip.spacing = 20;
             flips.Add(drawFlip);
-            drawFlip.Apply(wide);
-            var padRow = UIKit.Rect("PadRow", drawArea);
-            UIKit.HL(padRow, 0, 0, TextAnchor.MiddleCenter, false);
-            padRowLE = UIKit.LE(padRow, PadSize);
-            padRowLE.preferredWidth = PadSize;
-            var frame = UIKit.Img(padRow, "PadFrame", UIKit.Ink, UIKit.Round, 1.6f);
-            padLE = UIKit.LE(frame, PadSize, PadSize, PadSize, 0);
-            var raw = UIKit.Rect("Pad", frame.transform).gameObject.AddComponent<RawImage>();
-            UIKit.Stretch(raw.rectTransform, 4, 4, 4, 4);
-            pad = raw.gameObject.AddComponent<DrawPad>();
-            pad.Changed += UpdateSubmit;
-            pad.ShowGrid = Sfx.GridOn;   // 方眼は絵の下に敷く（DrawPad 側で描く）
 
-            var side = UIKit.Rect("Side", drawArea);
-            var sideFlip = side.gameObject.AddComponent<Flip>();   // 横長：色パレット（縦）｜道具　／　縦長：色パレット（横）→ 道具
-            sideFlip.spacing = 22;
-            flips.Add(sideFlip);
-            sideFlip.Apply(wide);
-            UIKit.LE(side, -1, -1, 0, 1, 0);
-            var colors = UIKit.Rect("Colors", side);
+            var colors = UIKit.Rect("Colors", drawArea);
             var cg = colors.gameObject.AddComponent<GridLayoutGroup>();
-            cg.cellSize = new Vector2(66, 66);
-            cg.spacing = new Vector2(10, 10);
+            cg.cellSize = new Vector2(62, 62);
+            cg.spacing = new Vector2(8, 8);
             cg.childAlignment = TextAnchor.UpperCenter;
             cg.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            cg.constraintCount = wide ? 2 : 6;
-            sideFlip.OnApply += w => cg.constraintCount = w ? 2 : 6;
             for (int i = 0; i < PenColors.Length; i++)
             {
                 int idx = i;
@@ -2109,23 +2099,56 @@ namespace IshinDenshin
                 colorRings.Add(ring);
             }
 
-            var toolsCol = UIKit.Rect("ToolsCol", side);
-            UIKit.VL(toolsCol, 0, 12);
-            UIKit.LE(toolsCol, -1, -1, 0, 1, 0);
+            var padRow = UIKit.Rect("PadRow", drawArea);
+            UIKit.HL(padRow, 0, 0, TextAnchor.MiddleCenter, false);
+            padRowLE = UIKit.LE(padRow, PadH(PadW), PadH(PadW), PadW, 0);
+            var frame = UIKit.Img(padRow, "PadFrame", UIKit.Ink, UIKit.Round, 1.6f);
+            padLE = UIKit.LE(frame, PadH(PadW), PadH(PadW), PadW, 0);
+            // 角を丸く切り抜く（白い紙が枠の角からはみ出さないように）
+            var clip = UIKit.Img(frame.transform, "Clip", Color.white, UIKit.Round, 1.9f);
+            UIKit.Stretch(clip.rectTransform, 4, 4, 4, 4);
+            clip.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+            var raw = UIKit.Rect("Pad", clip.transform).gameObject.AddComponent<RawImage>();
+            UIKit.Stretch(raw.rectTransform);
+            pad = raw.gameObject.AddComponent<DrawPad>();
+            pad.Changed += UpdateSubmit;
+            pad.ShowGrid = Sfx.GridOn;   // 方眼は絵の下に敷く（DrawPad 側で描く）
+
+            var toolsCol = UIKit.Rect("ToolsCol", drawArea);
+            UIKit.VL(toolsCol, 0, 10);
+            var toolsLE = UIKit.LE(toolsCol, -1, -1, -1, 1, 0);
             var tools = UIKit.Rect("Tools", toolsCol);
             UIKit.HL(tools, 0, 8);
-            UIKit.LE(tools, 64);
-            sizeBtns.Add(UIKit.Button(tools, "細", Color.white, UIKit.Ink, 26, 60, () => SetPenSize("s"), false, 2f));
-            sizeBtns.Add(UIKit.Button(tools, "中", Color.white, UIKit.Ink, 26, 60, () => SetPenSize("m"), false, 2f));
-            sizeBtns.Add(UIKit.Button(tools, "太", Color.white, UIKit.Ink, 26, 60, () => SetPenSize("l"), false, 2f));
-            btnEraser = UIKit.Button(tools, "消しゴム", Color.white, UIKit.Ink, 22, 60, () => { pad.eraser = !pad.eraser; RefreshTools(); }, false, 2f);
-            UIKit.LE(btnEraser.bg, 60, 60, 120, 1.6f);
+            UIKit.LE(tools, 60);
+            sizeBtns.Add(UIKit.Button(tools, "細", Color.white, UIKit.Ink, 26, 58, () => SetPenSize("s"), false, 2f));
+            sizeBtns.Add(UIKit.Button(tools, "中", Color.white, UIKit.Ink, 26, 58, () => SetPenSize("m"), false, 2f));
+            sizeBtns.Add(UIKit.Button(tools, "太", Color.white, UIKit.Ink, 26, 58, () => SetPenSize("l"), false, 2f));
             var tools2 = UIKit.Rect("Tools2", toolsCol);
-            UIKit.HL(tools2, 0, 8);
-            UIKit.LE(tools2, 64);
-            btnUndo = UIKit.Button(tools2, "戻す", Color.white, UIKit.Ink, 24, 60, () => pad.Undo(), false, 2f);
-            btnRedo = UIKit.Button(tools2, "やり直し", Color.white, UIKit.Ink, 24, 60, () => pad.Redo(), false, 2f);
-            btnClear = UIKit.Button(tools2, "全部消す", Color.white, UIKit.Ink, 24, 60, () => pad.ClearAll(), false, 2f);
+            var tools2LE = UIKit.LE(tools2, 60);
+            btnEraser = UIKit.Button(tools2, "消しゴム", Color.white, UIKit.Ink, 22, 58, () => { pad.eraser = !pad.eraser; RefreshTools(); }, false, 2f);
+            btnUndo = UIKit.Button(tools2, "戻す", Color.white, UIKit.Ink, 24, 58, () => pad.Undo(), false, 2f);
+            btnRedo = UIKit.Button(tools2, "やり直し", Color.white, UIKit.Ink, 22, 58, () => pad.Redo(), false, 2f);
+            btnClear = UIKit.Button(tools2, "全部消す", Color.white, UIKit.Ink, 22, 58, () => pad.ClearAll(), false, 2f);
+
+            drawFlip.OnApply += w =>
+            {
+                // 並び順：横長は 色→キャンバス→道具、縦長は キャンバス→色→道具
+                padRow.SetSiblingIndex(w ? 1 : 0);
+                colors.SetSiblingIndex(w ? 0 : 1);
+                cg.constraintCount = w ? 2 : 6;
+                toolsLE.preferredWidth = w ? 176 : -1;
+                toolsLE.flexibleWidth = w ? 0 : 1;
+                // 道具の 2 段目：横長は縦に積む、縦長は横に並べる
+                var old = tools2.GetComponent<HorizontalOrVerticalLayoutGroup>();
+                bool isV = old is VerticalLayoutGroup;
+                if (old == null || isV != w)
+                {
+                    if (old != null) DestroyImmediate(old);
+                    if (w) UIKit.VL(tools2, 0, 10); else UIKit.HL(tools2, 0, 8);
+                }
+                tools2LE.preferredHeight = tools2LE.minHeight = w ? 4 * 58 + 3 * 10 : 60;
+            };
+            drawFlip.Apply(wide);
             RefreshTools();
 
             textArea = UIKit.Rect("TextArea", ansInput);
@@ -2167,7 +2190,7 @@ namespace IshinDenshin
             UIKit.HL(row, 0, 12);
             UIKit.LE(row, 92);
             UIKit.Button(row, "全員 成功", Color.white, UIKit.Ink, 26, 88, () => { host?.JudgeAllOk(); RenderReveal(); });
-            btnAllNg = UIKit.Button(row, "全員 不正解", Color.white, UIKit.Ng, 26, 88, () => { host?.JudgeAllNg(); RenderReveal(); });
+            btnAllNg = UIKit.Button(row, "全員 失敗", Color.white, UIKit.Ng, 26, 88, () => { host?.JudgeAllNg(); RenderReveal(); });
             btnConfirm = UIKit.Button(row, "判定を確定する", UIKit.Coral, Color.white, 28, 88, () =>
                 ConfirmModal("この判定で確定しますか？ 確定後は変更できません。", "確定する", () => host?.Confirm()));
             revWait = UIKit.Card(c);
@@ -2659,7 +2682,7 @@ namespace IshinDenshin
             viewerName = UIKit.Label(vbox.transform, "", 30, UIKit.Ink);
             viewerImage = UIKit.Rect("Image", vbox.transform).gameObject.AddComponent<RawImage>();
             viewerImage.raycastTarget = false;
-            UIKit.LE(viewerImage, 612, 612);
+            UIKit.LE(viewerImage, 380, 380, 608, 0);
             UIKit.Label(vbox.transform, "タップで閉じる", 22, UIKit.Muted);
             vdim.gameObject.SetActive(false);
         }

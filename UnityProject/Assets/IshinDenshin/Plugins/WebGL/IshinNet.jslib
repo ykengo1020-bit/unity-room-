@@ -230,6 +230,15 @@ var IshinNetLib = {
 
   // PeerJS を読み込む（ビルドに埋め込んだもの → だめなら CDN）
   IshinNet_Init: function () {
+    // 入力欄もゲームと同じ丸ゴシック（M PLUS Rounded 1c）で表示する。PC に入っていないので Web フォントを読み込む
+    if (!document.getElementById('ishin-font')) {
+      try {
+        var lk = document.createElement('link');
+        lk.id = 'ishin-font'; lk.rel = 'stylesheet';
+        lk.href = 'https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800&display=swap';
+        document.head.appendChild(lk);
+      } catch (e) {}
+    }
     if (IN.ready === 1 || IN.loading) return;
     if (window.Peer) { IN.ready = 1; return; }
     try {
@@ -364,7 +373,7 @@ var IshinNetLib = {
       fs = null;
     }
     var root = document.createElement('div');
-    root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(58,46,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Yu Gothic",system-ui,sans-serif;';
+    root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(58,46,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",Meiryo,"Yu Gothic UI",sans-serif;font-weight:700;';
     var box = document.createElement('div');
     box.style.cssText = 'background:#fff;border-radius:18px;padding:18px;width:min(420px,100%);box-shadow:0 10px 30px rgba(0,0,0,.25);color:#3a2e2a;';
     var h = document.createElement('div');
@@ -376,7 +385,7 @@ var IshinNetLib = {
     inp.placeholder = ph;
     if (maxLen > 0) inp.maxLength = maxLen;
     inp.setAttribute('autocomplete', 'off');
-    inp.style.cssText = 'width:100%;box-sizing:border-box;font-size:20px;padding:12px 14px;border:2px solid #f0e2d4;border-radius:12px;outline:none;color:#3a2e2a;';
+    inp.style.cssText = 'width:100%;box-sizing:border-box;font:inherit;font-size:20px;padding:12px 14px;border:2px solid #f0e2d4;border-radius:12px;outline:none;color:#3a2e2a;';
     var row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:10px;margin-top:14px;';
     var mk = function (label, bg, fg) {
@@ -425,7 +434,7 @@ var IshinNetLib = {
     if (maxLen > 0) inp.maxLength = maxLen;
     inp.setAttribute('autocomplete', 'off');
     inp.setAttribute('enterkeyhint', 'done');
-    inp.style.cssText = 'position:fixed;z-index:2147483646;box-sizing:border-box;margin:0;padding:0 14px;border:2px solid #ff6f61;border-radius:12px;outline:none;background:#fffdfa;color:#3a2e2a;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Yu Gothic",system-ui,sans-serif;text-align:' + (centered ? 'center' : 'left') + ';';
+    inp.style.cssText = 'position:fixed;z-index:2147483646;box-sizing:border-box;margin:0;padding:0 14px;border:2px solid #ff6f61;border-radius:12px;outline:none;background:#fffdfa;color:#3a2e2a;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",Meiryo,"Yu Gothic UI",sans-serif;font-weight:700;text-align:' + (centered ? 'center' : 'left') + ';';
     IN.editEl = inp; IN.editFont = fontFrac; IN.editChanged = false; IN.editDone = false;
     inp.addEventListener('input', function () { IN.editChanged = true; });
     inp.addEventListener('keydown', function (e) {
